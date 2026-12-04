@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Runtime / user-saved data
+data/saved_results.json
+data/recent_predictions.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
