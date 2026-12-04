@@ -10,18 +10,26 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from backend.auth import ACCESS_TOKEN_TTL_SECONDS, AuthenticationError
+from backend.rate_limiter import RateLimitResult, SlidingWindowRateLimiter
 from backend.schemas import (
+    AuthTokenResponse,
     DailyLogRequest,
     DailyLogResponse,
+    LoginRequest,
     PredictRequest,
     PredictResponse,
+    RefreshTokenRequest,
+    RegisterRequest,
     SaveResultRequest,
     SavedResultRecord,
+    UserPublic,
 )
 from backend.services import (
     MEDICAL_DISCLAIMER,
     PREDICTION_ERROR,
     SymptomService,
+    UserConflictError,
 )
 from backend.validators import (
     VALID_ACTIVITY_LEVELS,
@@ -36,15 +44,48 @@ TEMPLATES_DIR = FRONTEND_DIR / "templates"
 STATIC_DIR = FRONTEND_DIR / "static"
 
 
-def create_app(service: Optional[SymptomService] = None) -> FastAPI:
+AUTH_COOKIE_NAME = "healthtrack_token"
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "").strip()
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def _extract_token(request: Request) -> str:
+    auth_header = request.headers.get("authorization", "").strip()
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return request.cookies.get(AUTH_COOKIE_NAME, "").strip()
+
+
+def _rate_limit_headers(res: RateLimitResult) -> dict[str, str]:
+    headers = {
+        "X-RateLimit-Limit": str(res.limit),
+        "X-RateLimit-Remaining": str(res.remaining),
+        "X-RateLimit-Reset": str(res.reset_after),
+    }
+    if not res.allowed:
+        headers["Retry-After"] = str(res.retry_after)
+    return headers
+
+
+def create_app(
+    service: Optional[SymptomService] = None,
+    rate_limiter: Optional[SlidingWindowRateLimiter] = None,
+) -> FastAPI:
     app = FastAPI(
         title="HealthTrack AI",
         description="Patient-friendly symptom checker powered by a prototype Naive Bayes ML model and SQLite storage.",
-        version="1.1.0",
+        version="1.2.0",
     )
 
     symptom_service = service or SymptomService()
+    auth_limiter = rate_limiter or SlidingWindowRateLimiter(max_requests=5, window_seconds=60)
     app.state.symptom_service = symptom_service
+    app.state.auth_rate_limiter = auth_limiter
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(
@@ -63,31 +104,201 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
     def _svc() -> SymptomService:
         return app.state.symptom_service
 
-    def _nav_context(svc: SymptomService) -> dict:
+    def _limiter() -> SlidingWindowRateLimiter:
+        return app.state.auth_rate_limiter
+
+    def _current_user(request: Request) -> Optional[dict]:
+        token = _extract_token(request)
+        if not token:
+            return None
+        try:
+            return _svc().authenticate_token(token)
+        except AuthenticationError:
+            return None
+
+    def _nav_context(svc: SymptomService, request: Request) -> dict:
         stats = svc.get_database_stats()
         return {
             "saved_count": stats["saved_records"],
             "total_records": stats["total_records"],
             "daily_logs_count": stats["daily_logs"],
             "disclaimer": MEDICAL_DISCLAIMER,
+            "current_user": _current_user(request),
         }
+
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_page(request: Request) -> HTMLResponse:
+        svc = _svc()
+        nav = _nav_context(svc, request)
+        if nav["current_user"] is not None:
+            return RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+        return templates.TemplateResponse(
+            request=request,
+            name="login.html",
+            context=nav,
+        )
+
+    @app.post("/api/auth/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
+    async def api_auth_register(request: Request, payload: RegisterRequest) -> JSONResponse:
+        rl = _limiter().check(f"{_client_ip(request)}:/api/auth/register")
+        headers = _rate_limit_headers(rl)
+        if not rl.allowed:
+            msg = f"Too many registration attempts. Please try again in {rl.retry_after} seconds."
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={"error": msg, "detail": msg, "retry_after": rl.retry_after},
+                headers=headers,
+            )
+
+        try:
+            result = _svc().register_user(
+                full_name=payload.full_name,
+                email=payload.email,
+                password=payload.password,
+            )
+        except InputValidationError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"error": str(exc), "detail": str(exc)},
+                headers=headers,
+            )
+        except UserConflictError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content={"error": str(exc), "detail": str(exc)},
+                headers=headers,
+            )
+
+        resp = JSONResponse(status_code=status.HTTP_201_CREATED, content=result, headers=headers)
+        resp.set_cookie(
+            key=AUTH_COOKIE_NAME,
+            value=result["access_token"],
+            httponly=True,
+            samesite="lax",
+            max_age=ACCESS_TOKEN_TTL_SECONDS,
+        )
+        return resp
+
+    @app.post("/api/auth/login", response_model=AuthTokenResponse)
+    async def api_auth_login(request: Request, payload: LoginRequest) -> JSONResponse:
+        rl = _limiter().check(f"{_client_ip(request)}:/api/auth/login")
+        headers = _rate_limit_headers(rl)
+        if not rl.allowed:
+            msg = f"Too many login attempts. Please try again in {rl.retry_after} seconds."
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={"error": msg, "detail": msg, "retry_after": rl.retry_after},
+                headers=headers,
+            )
+
+        try:
+            result = _svc().login_user(email=payload.email, password=payload.password)
+        except InputValidationError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"error": str(exc), "detail": str(exc)},
+                headers=headers,
+            )
+        except AuthenticationError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"error": str(exc), "detail": str(exc)},
+                headers=headers,
+            )
+
+        resp = JSONResponse(status_code=status.HTTP_200_OK, content=result, headers=headers)
+        resp.set_cookie(
+            key=AUTH_COOKIE_NAME,
+            value=result["access_token"],
+            httponly=True,
+            samesite="lax",
+            max_age=ACCESS_TOKEN_TTL_SECONDS,
+        )
+        return resp
+
+    @app.post("/api/auth/refresh", response_model=AuthTokenResponse)
+    async def api_auth_refresh(request: Request, payload: RefreshTokenRequest) -> JSONResponse:
+        rl = _limiter().check(f"{_client_ip(request)}:/api/auth/refresh")
+        headers = _rate_limit_headers(rl)
+        if not rl.allowed:
+            msg = f"Too many refresh requests. Please try again in {rl.retry_after} seconds."
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={"error": msg, "detail": msg, "retry_after": rl.retry_after},
+                headers=headers,
+            )
+
+        try:
+            result = _svc().refresh_access_token(payload.refresh_token)
+        except AuthenticationError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"error": str(exc), "detail": str(exc)},
+                headers=headers,
+            )
+
+        resp = JSONResponse(status_code=status.HTTP_200_OK, content=result, headers=headers)
+        resp.set_cookie(
+            key=AUTH_COOKIE_NAME,
+            value=result["access_token"],
+            httponly=True,
+            samesite="lax",
+            max_age=ACCESS_TOKEN_TTL_SECONDS,
+        )
+        return resp
+
+    @app.get("/api/auth/me", response_model=UserPublic)
+    async def api_auth_me(request: Request) -> JSONResponse:
+        token = _extract_token(request)
+        if not token:
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"error": "Authentication required.", "detail": "Authentication required."},
+            )
+        try:
+            user = _svc().authenticate_token(token)
+        except AuthenticationError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"error": str(exc), "detail": str(exc)},
+            )
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={
+                "user_id": user["user_id"],
+                "full_name": user["full_name"],
+                "email": user["email"],
+                "created_at": user["created_at"],
+            },
+        )
+
+    @app.post("/api/auth/logout")
+    async def api_auth_logout(request: Request) -> JSONResponse:
+        token = _extract_token(request)
+        if token:
+            _svc().logout_token(token)
+        resp = JSONResponse(status_code=status.HTTP_200_OK, content={"logged_out": True})
+        resp.delete_cookie(key=AUTH_COOKIE_NAME)
+        return resp
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:
         svc = _svc()
         symptoms_info = svc.get_available_symptoms()
+        nav = _nav_context(svc, request)
+        user = nav["current_user"]
         return templates.TemplateResponse(
             request=request,
             name="index.html",
             context={
-                **_nav_context(svc),
+                **nav,
                 "featured_symptoms": symptoms_info["featured"],
                 "vocabulary": symptoms_info["vocabulary"],
                 "error_message": None,
                 "submitted_symptoms": "",
-                "submitted_name": "",
+                "submitted_name": user["full_name"] if user else "",
                 "submitted_age": "",
-                "submitted_email": "",
+                "submitted_email": user["email"] if user else "",
                 "selected_duration": "",
                 "selected_severity": "",
             },
@@ -107,7 +318,7 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
             request=request,
             name="results.html",
             context={
-                **_nav_context(svc),
+                **_nav_context(svc, request),
                 "result": record,
                 "is_saved": bool(record.get("is_saved")),
             },
@@ -149,21 +360,21 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                 request=request,
                 name="index.html",
                 status_code=status.HTTP_400_BAD_REQUEST,
-                context={**_nav_context(svc), **form_state, "error_message": str(exc)},
+                context={**_nav_context(svc, request), **form_state, "error_message": str(exc)},
             )
         except PredictionUnavailableError:
             return templates.TemplateResponse(
                 request=request,
                 name="index.html",
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                context={**_nav_context(svc), **form_state, "error_message": PREDICTION_ERROR},
+                context={**_nav_context(svc, request), **form_state, "error_message": PREDICTION_ERROR},
             )
 
         return templates.TemplateResponse(
             request=request,
             name="results.html",
             context={
-                **_nav_context(svc),
+                **_nav_context(svc, request),
                 "result": record,
                 "is_saved": bool(record.get("is_saved")),
             },
@@ -177,7 +388,7 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
             request=request,
             name="saved.html",
             context={
-                **_nav_context(svc),
+                **_nav_context(svc, request),
                 "saved_records": records,
             },
         )
@@ -195,7 +406,7 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
             request=request,
             name="database.html",
             context={
-                **_nav_context(svc),
+                **_nav_context(svc, request),
                 "records": records,
                 "search_query": safe_q,
                 "saved_only": saved_only,
@@ -209,18 +420,20 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
         symptoms_info = svc.get_available_symptoms()
         logs = svc.list_daily_logs(patient_name=safe_name)
         progress = svc.get_tracker_progress(patient_name=safe_name)
+        nav = _nav_context(svc, request)
+        user = nav["current_user"]
         return templates.TemplateResponse(
             request=request,
             name="tracker.html",
             context={
-                **_nav_context(svc),
+                **nav,
                 "featured_symptoms": symptoms_info["featured"],
                 "diet_qualities": VALID_DIET_QUALITIES,
                 "activity_levels": VALID_ACTIVITY_LEVELS,
                 "today_iso": date.today().isoformat(),
                 "logs": logs,
                 "progress": progress,
-                "filter_name": safe_name,
+                "filter_name": safe_name or (user["full_name"] if user else ""),
             },
         )
 

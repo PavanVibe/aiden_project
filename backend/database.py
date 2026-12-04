@@ -54,6 +54,22 @@ CREATE TABLE IF NOT EXISTS daily_health_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_daily_entry_date ON daily_health_logs (entry_date DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL UNIQUE,
+    full_name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_email ON users (email);
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+);
 """
 
 
@@ -355,3 +371,71 @@ class SymptomDatabase:
                 (log_id_int,),
             )
             return cur.rowcount > 0
+
+    @staticmethod
+    def _row_to_user(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "user_id": row["user_id"],
+            "full_name": row["full_name"],
+            "email": row["email"],
+            "password_hash": row["password_hash"],
+            "created_at": row["created_at"],
+        }
+
+    def create_user(
+        self,
+        user_id: str,
+        full_name: str,
+        email: str,
+        password_hash: str,
+        created_at: str,
+    ) -> dict[str, Any]:
+        norm_email = email.strip().lower()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (user_id, full_name, email, password_hash, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (user_id, full_name, norm_email, password_hash, created_at),
+            )
+            row = conn.execute(
+                "SELECT * FROM users WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+        assert row is not None
+        return self._row_to_user(row)
+
+    def get_user_by_email(self, email: str) -> Optional[dict[str, Any]]:
+        norm_email = email.strip().lower()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE email = ?",
+                (norm_email,),
+            ).fetchone()
+        return self._row_to_user(row) if row is not None else None
+
+    def get_user_by_id(self, user_id: str) -> Optional[dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE user_id = ?",
+                (user_id,),
+            ).fetchone()
+        return self._row_to_user(row) if row is not None else None
+
+    def revoke_token(self, jti: str, expires_at: int, now_ts: int) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM revoked_tokens WHERE expires_at < ?", (now_ts,))
+            conn.execute(
+                "INSERT OR IGNORE INTO revoked_tokens (jti, expires_at) VALUES (?, ?)",
+                (jti, expires_at),
+            )
+
+    def is_token_revoked(self, jti: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM revoked_tokens WHERE jti = ?",
+                (jti,),
+            ).fetchone()
+        return row is not None

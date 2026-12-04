@@ -5,11 +5,18 @@ import csv
 import io
 import json
 import logging
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Union
 
+from backend.auth import (
+    AuthenticationError,
+    TokenManager,
+    hash_password,
+    verify_password,
+)
 from backend.database import DEFAULT_DB_PATH, SymptomDatabase
 from backend.validators import (
     EMPTY_SYMPTOM_ERROR,
@@ -22,11 +29,15 @@ from backend.validators import (
     validate_diet_quality,
     validate_duration,
     validate_entry_date,
+    validate_login_password,
     validate_meals_summary,
     validate_patient_age,
     validate_patient_email,
     validate_patient_name,
     validate_patient_note,
+    validate_password_strength,
+    validate_required_email,
+    validate_required_name,
     validate_severity,
     validate_sleep_hours,
     validate_symptoms,
@@ -43,6 +54,10 @@ from ml.train import (
 logger = logging.getLogger(__name__)
 
 PREDICTION_ERROR = "Unable to predict conditions at this time"
+
+
+class UserConflictError(ValueError):
+    pass
 MEDICAL_DISCLAIMER = (
     "HealthTrack AI provides informational insights from a prototype machine learning model "
     "trained on a public Kaggle symptom-disease dataset. This is not a medical diagnosis. "
@@ -81,12 +96,14 @@ class SymptomService:
         eval_path: Path = DEFAULT_EVAL_PATH,
         conditions_path: Path = DEFAULT_CONDITIONS_PATH,
         db_path: Optional[Path] = None,
+        jwt_secret: Optional[str] = None,
     ):
         self.model_path = Path(model_path)
         self.dataset_path = Path(dataset_path)
         self.eval_path = Path(eval_path)
         self.conditions_path = Path(conditions_path)
         self.db = SymptomDatabase(db_path or DEFAULT_DB_PATH)
+        self.tokens = TokenManager(secret=jwt_secret)
         self.model: Optional[SymptomNaiveBayesClassifier] = None
         self.condition_metadata: dict[str, dict[str, Any]] = {}
         self.evaluation_report: dict[str, Any] = {}
@@ -659,3 +676,108 @@ class SymptomService:
             ]
         )
         return "\n".join(lines)
+
+    def _issue_auth_payload(self, user: dict[str, Any]) -> dict[str, Any]:
+        access_token, expires_in = self.tokens.create_access_token(
+            user_id=user["user_id"],
+            email=user["email"],
+            full_name=user["full_name"],
+        )
+        refresh_token = self.tokens.create_refresh_token(user_id=user["user_id"])
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "bearer",
+            "expires_in": expires_in,
+            "user": {
+                "user_id": user["user_id"],
+                "full_name": user["full_name"],
+                "email": user["email"],
+                "created_at": user["created_at"],
+            },
+        }
+
+    def register_user(self, full_name: str, email: str, password: str) -> dict[str, Any]:
+        clean_name = validate_required_name(full_name)
+        clean_email = validate_required_email(email)
+        clean_password = validate_password_strength(password)
+
+        if self.db.get_user_by_email(clean_email) is not None:
+            raise UserConflictError("An account with this email already exists.")
+
+        user = self.db.create_user(
+            user_id=uuid.uuid4().hex[:12],
+            full_name=clean_name,
+            email=clean_email,
+            password_hash=hash_password(clean_password),
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        return self._issue_auth_payload(user)
+
+    def login_user(self, email: str, password: str) -> dict[str, Any]:
+        clean_email = validate_required_email(email)
+        clean_password = validate_login_password(password)
+
+        user = self.db.get_user_by_email(clean_email)
+        if user is None or not verify_password(clean_password, user["password_hash"]):
+            raise AuthenticationError("Invalid email or password.")
+
+        return self._issue_auth_payload(user)
+
+    def refresh_access_token(self, refresh_token: str) -> dict[str, Any]:
+        payload = self.tokens.decode_token(refresh_token, expected_type="refresh")
+        if self.db.is_token_revoked(payload["jti"]):
+            raise AuthenticationError("Refresh token has been revoked.")
+
+        user = self.db.get_user_by_id(payload["sub"])
+        if user is None:
+            raise AuthenticationError("User account not found.")
+
+        access_token, expires_in = self.tokens.create_access_token(
+            user_id=user["user_id"],
+            email=user["email"],
+            full_name=user["full_name"],
+        )
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "bearer",
+            "expires_in": expires_in,
+            "user": {
+                "user_id": user["user_id"],
+                "full_name": user["full_name"],
+                "email": user["email"],
+                "created_at": user["created_at"],
+            },
+        }
+
+    def authenticate_token(self, token: str) -> dict[str, Any]:
+        payload = self.tokens.decode_token(token, expected_type="access")
+        if self.db.is_token_revoked(payload["jti"]):
+            raise AuthenticationError("Session token has been revoked.")
+
+        user = self.db.get_user_by_id(payload["sub"])
+        if user is None:
+            raise AuthenticationError("User account not found.")
+
+        return {
+            "user_id": user["user_id"],
+            "full_name": user["full_name"],
+            "email": user["email"],
+            "created_at": user["created_at"],
+            "jti": payload["jti"],
+            "exp": payload["exp"],
+        }
+
+    def logout_token(self, token: str) -> None:
+        if not token or not token.strip():
+            return
+        try:
+            payload = self.tokens.decode_token(token, expected_type="access")
+            self.db.revoke_token(
+                jti=payload["jti"],
+                expires_at=int(payload["exp"]),
+                now_ts=int(time.time()),
+            )
+        except AuthenticationError:
+            return

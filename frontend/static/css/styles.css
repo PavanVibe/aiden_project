@@ -924,6 +924,79 @@ h2 {
   margin-top: 0.55rem;
 }
 
+.nav-user-chip {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+}
+
+.auth-shell {
+  max-width: 480px;
+  margin: 1.5rem auto 0 auto;
+}
+
+.auth-card {
+  padding: 1.85rem;
+}
+
+.auth-header {
+  margin-bottom: 1.25rem;
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.3rem;
+  margin-bottom: 1.25rem;
+}
+
+.auth-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 0.55rem 0.75rem;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.auth-tab.active {
+  background: var(--surface);
+  color: var(--primary-dark);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+}
+
+.auth-form.hidden {
+  display: none;
+}
+
+.field-error {
+  display: block;
+  margin-top: 0.3rem;
+  color: var(--danger);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.field-error.hidden {
+  display: none;
+}
+
+.btn-block {
+  width: 100%;
+}
+
 .site-footer {
   border-top: 1px solid var(--border);
   background: var(--surface);

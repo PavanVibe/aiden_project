@@ -19,6 +19,10 @@
   - Pure-NumPy **Multinomial Naive Bayes** classifier (`SymptomNaiveBayesClassifier`) with smooth IDF weighting, Laplace smoothing (`alpha = 1.0`), and temperature-scaled probability calibration (`temperature = 2.6`).
   - Trained on the Kaggle **Disease Symptom Description Dataset** ([`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset)) covering **41 conditions**, **4,920 samples** (**304 unique profiles**), and **131 symptoms**.
   - Synonym normalization ([`ml/preprocessing.py`](ml/preprocessing.py)) maps everyday phrasing (e.g., `"fever"`, `"sore throat"`, `"burning urination"`) to canonical Kaggle symptom tokens.
+- **Authentication, Rate Limiting & Zod Validation (`/login`, `/api/auth/*`)**
+  - Sign-in and registration UI (`/login`) validated client-side with **Zod** ([`frontend/static/js/auth.js`](frontend/static/js/auth.js)) and server-side with Pydantic + [`backend/validators.py`](backend/validators.py).
+  - Passwords hashed with **bcrypt** (`bcrypt`, 12 rounds) and stored in SQLite (`users` table); sessions use signed HS256 **JWT** access & refresh tokens (`PyJWT`) with token revocation on sign-out (`revoked_tokens` table) and `HttpOnly` cookies.
+  - Protected against brute-force attempts via a sliding-window **rate limiter** ([`backend/rate_limiter.py`](backend/rate_limiter.py), `5` requests / `60s` returning HTTP `429` with `Retry-After`).
 - **Results, Saved History & SQLite Database (`/results`, `/saved`, `/database`)**
   - Displays the top 5 predicted conditions (always at least 3) with confidence scores, progress bars, matched symptoms, condition descriptions, and precautions.
   - Persists all assessments and daily logs in SQLite (`data/healthtrack.db`, tables `user_symptom_records` and `daily_health_logs` via [`backend/database.py`](backend/database.py)).
@@ -34,19 +38,24 @@
 ```text
 aiden_project/
 ├── backend/
-│   ├── database.py          # SQLite schema & queries (user_symptom_records, daily_health_logs)
+│   ├── auth.py              # bcrypt password hashing and HS256 JWT token management
+│   ├── database.py          # SQLite schema & queries (user_symptom_records, daily_health_logs, users, revoked_tokens)
 │   ├── main.py              # FastAPI app factory, page routes, and JSON/CSV API endpoints
+│   ├── rate_limiter.py      # Sliding-window rate limiter for auth endpoints
 │   ├── schemas.py           # Pydantic request and response models
-│   ├── services.py          # Prediction service, wellness scoring, progress analytics, exports
+│   ├── services.py          # Prediction service, auth, wellness scoring, progress analytics, exports
 │   └── validators.py        # Shared input validation gates
 ├── frontend/
 │   ├── static/
 │   │   ├── css/styles.css   # Responsive UI stylesheet
-│   │   └── js/app.js        # Client validation, chip picker, SVG charts, and API actions
+│   │   ├── js/app.js        # Client validation, chip picker, SVG charts, and API actions
+│   │   ├── js/auth.js       # Zod schema validation and login/registration handlers
+│   │   └── vendor/zod/      # Vendored Zod ESM runtime
 │   └── templates/
 │       ├── base.html        # Shared navigation and disclaimer footer
 │       ├── database.html    # Searchable SQLite records table
 │       ├── index.html       # Symptom input form
+│       ├── login.html       # Sign-in and account registration page
 │       ├── results.html     # Ranked conditions and save/export view
 │       ├── saved.html       # Saved assessment history
 │       └── tracker.html     # Daily food, activity, symptoms, and progress charts
@@ -64,6 +73,7 @@ aiden_project/
 │   └── symptoms_dataset.json
 ├── tests/
 │   ├── test_app.py          # FastAPI and database integration tests
+│   ├── test_auth.py         # bcrypt, JWT, rate limiter, and auth endpoint tests
 │   ├── test_ml.py           # ML preprocessing, training, and prediction unit tests
 │   └── test_validators.py   # Input validation gate unit tests
 ├── requirements.txt
@@ -121,6 +131,9 @@ Open **http://127.0.0.1:8000** in your browser.
 | `POST /api/tracker/feed-all` | Re-evaluate all stored daily logs with the ML model |
 | `GET /api/records` / `GET /api/records/export.csv` | Query or export `user_symptom_records` |
 | `GET /api/tracker` / `GET /api/tracker/export.csv` | Query or export `daily_health_logs` |
+| `GET /login` | Sign-in and account creation page (Zod + bcrypt + JWT) |
+| `POST /api/auth/register` / `login` | Rate-limited user registration and login returning JWT tokens |
+| `POST /api/auth/refresh` / `logout` / `GET /api/auth/me` | Refresh access token, revoke token on logout, inspect session |
 | `GET /api/model-info` | View loaded model status and evaluation metrics |
 
 ---
@@ -201,7 +214,7 @@ Open **http://127.0.0.1:8000** in your browser.
 
 ## Running Tests
 
-Run the full unit and integration suite (22 tests):
+Run the full unit and integration suite:
 
 ```bash
 python -m unittest discover -s tests -v

@@ -12,6 +12,7 @@ data/saved_results.json
 data/recent_predictions.json
 data/*.db
 data/*.db-journal
+data/.jwt_secret
 
 # OS / Editor
 .DS_Store

@@ -30,6 +30,12 @@
           Database
           <span class="badge-count badge-muted" id="nav-total-count">{{ total_records | default(0) }}</span>
         </a>
+        {% if current_user %}
+        <span class="nav-user-chip" id="nav-user-name">{{ current_user.full_name }}</span>
+        <button type="button" id="logout-btn" class="btn btn-secondary btn-sm">Sign Out</button>
+        {% else %}
+        <a href="/login" class="nav-link {% if request.url.path == '/login' %}active{% endif %}">Sign In</a>
+        {% endif %}
       </nav>
     </div>
   </header>

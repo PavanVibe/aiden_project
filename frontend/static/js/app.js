@@ -868,11 +868,31 @@
     });
   }
 
+  function initLogoutButton() {
+    const logoutBtn = document.getElementById("logout-btn");
+    if (!logoutBtn) return;
+
+    logoutBtn.addEventListener("click", async () => {
+      logoutBtn.disabled = true;
+      try {
+        await fetch("/api/auth/logout", { method: "POST" });
+      } finally {
+        try {
+          sessionStorage.removeItem("healthtrack_access_token");
+        } catch (_err) {
+          // Ignore storage errors in restricted contexts.
+        }
+        window.location.href = "/login";
+      }
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initSymptomForm();
     initResultsActions();
     initSavedList();
     initDatabaseTable();
     initTrackerPage();
+    initLogoutButton();
   });
 })();

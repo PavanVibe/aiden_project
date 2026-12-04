@@ -279,3 +279,37 @@ def validate_sleep_hours(sleep_hours: Union[float, int, str, None]) -> Optional[
     if parsed < 0.0 or parsed > 24.0:
         raise InputValidationError("Please enter valid sleep hours between 0 and 24.")
     return round(parsed, 1)
+
+
+def validate_required_name(name: Optional[str]) -> str:
+    cleaned = re.sub(r"\s+", " ", str(name or "")).strip()
+    if not cleaned or _HTML_TAG_RE.search(cleaned) or not _NAME_RE.match(cleaned):
+        raise InputValidationError(
+            "Please enter a valid full name (2-120 characters using letters, spaces, hyphens, or apostrophes)."
+        )
+    return cleaned
+
+
+def validate_required_email(email: Optional[str]) -> str:
+    cleaned = str(email or "").strip().lower()
+    if not cleaned or len(cleaned) > MAX_EMAIL_LENGTH or not _EMAIL_RE.match(cleaned):
+        raise InputValidationError("Please enter a valid email address.")
+    return cleaned
+
+
+def validate_password_strength(password: Optional[str]) -> str:
+    raw = str(password or "")
+    if len(raw) < 8 or len(raw.encode("utf-8")) > 72:
+        raise InputValidationError("Password must be 8-72 characters long.")
+    if not re.search(r"[A-Z]", raw) or not re.search(r"[a-z]", raw) or not re.search(r"[0-9]", raw):
+        raise InputValidationError(
+            "Password must include uppercase, lowercase, and numeric characters."
+        )
+    return raw
+
+
+def validate_login_password(password: Optional[str]) -> str:
+    raw = str(password or "")
+    if len(raw) < 8 or len(raw.encode("utf-8")) > 72:
+        raise InputValidationError("Password must be 8-72 characters long.")
+    return raw
