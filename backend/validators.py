@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date, timedelta
 import re
 from typing import Optional, Union
 
@@ -9,6 +10,8 @@ MAX_SYMPTOM_ITEMS = 30
 MAX_NAME_LENGTH = 120
 MAX_EMAIL_LENGTH = 160
 MAX_NOTE_LENGTH = 1000
+MAX_MEALS_LENGTH = 500
+MAX_ACTIVITY_TYPE_LENGTH = 120
 
 VALID_DURATIONS = (
     "Less than 24 hours",
@@ -18,6 +21,21 @@ VALID_DURATIONS = (
 )
 
 VALID_SEVERITIES = ("Mild", "Moderate", "Severe")
+
+VALID_DIET_QUALITIES = (
+    "Balanced",
+    "High Fiber / Whole Foods",
+    "High Sugar / Processed",
+    "Low Appetite / Fasting",
+    "Hydrated / Light",
+)
+
+VALID_ACTIVITY_LEVELS = (
+    "Sedentary",
+    "Light",
+    "Moderate",
+    "Vigorous",
+)
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _HAS_ALPHA_RE = re.compile(r"[A-Za-z]")
@@ -164,3 +182,100 @@ def validate_patient_note(note: Optional[str]) -> str:
 
 def is_valid_prediction_id(prediction_id: str) -> bool:
     return bool(_PREDICTION_ID_RE.match(prediction_id.strip()))
+
+
+def validate_entry_date(raw_date: Optional[str]) -> str:
+    if raw_date is None or not str(raw_date).strip():
+        return date.today().isoformat()
+    cleaned = str(raw_date).strip()
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise InputValidationError("Please enter a valid date (YYYY-MM-DD).") from exc
+    if parsed < date(2020, 1, 1) or parsed > date.today() + timedelta(days=1):
+        raise InputValidationError("Entry date must be between 2020-01-01 and today.")
+    return parsed.isoformat()
+
+
+def validate_diet_quality(diet_quality: Optional[str]) -> str:
+    cleaned = str(diet_quality or "").strip()
+    if cleaned not in VALID_DIET_QUALITIES:
+        raise InputValidationError("Please select a valid daily diet quality.")
+    return cleaned
+
+
+def validate_meals_summary(meals_summary: Optional[str]) -> str:
+    cleaned = re.sub(r"\s+", " ", str(meals_summary or "")).strip()
+    if not cleaned:
+        raise InputValidationError("Please enter your daily food habits summary.")
+    if _HTML_TAG_RE.search(cleaned):
+        raise InputValidationError("Food habits summary cannot contain HTML tags.")
+    if len(cleaned) > MAX_MEALS_LENGTH:
+        raise InputValidationError(
+            f"Food habits summary must be {MAX_MEALS_LENGTH} characters or fewer."
+        )
+    if not _HAS_ALPHA_RE.search(cleaned):
+        raise InputValidationError("Please describe your daily food habits using letters.")
+    return cleaned
+
+
+def validate_bounded_int(
+    value: Union[int, str, None],
+    min_val: int,
+    max_val: int,
+    field_label: str,
+    default: Optional[int] = None,
+) -> int:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if default is not None:
+            return default
+        raise InputValidationError(f"Please enter a valid {field_label} ({min_val}-{max_val}).")
+    if isinstance(value, bool):
+        raise InputValidationError(f"Please enter a valid {field_label} ({min_val}-{max_val}).")
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not re.fullmatch(r"-?\d+", cleaned):
+            raise InputValidationError(f"Please enter a valid {field_label} ({min_val}-{max_val}).")
+        parsed = int(cleaned)
+    elif isinstance(value, int):
+        parsed = value
+    else:
+        raise InputValidationError(f"Please enter a valid {field_label} ({min_val}-{max_val}).")
+
+    if parsed < min_val or parsed > max_val:
+        raise InputValidationError(f"Please enter a valid {field_label} ({min_val}-{max_val}).")
+    return parsed
+
+
+def validate_activity_level(activity_level: Optional[str]) -> str:
+    cleaned = str(activity_level or "").strip()
+    if cleaned not in VALID_ACTIVITY_LEVELS:
+        raise InputValidationError("Please select a valid physical activity level.")
+    return cleaned
+
+
+def validate_activity_type(activity_type: Optional[str]) -> str:
+    cleaned = re.sub(r"\s+", " ", str(activity_type or "")).strip()
+    if not cleaned:
+        return ""
+    if _HTML_TAG_RE.search(cleaned):
+        raise InputValidationError("Activity type cannot contain HTML tags.")
+    if len(cleaned) > MAX_ACTIVITY_TYPE_LENGTH:
+        raise InputValidationError(
+            f"Activity type must be {MAX_ACTIVITY_TYPE_LENGTH} characters or fewer."
+        )
+    return cleaned
+
+
+def validate_sleep_hours(sleep_hours: Union[float, int, str, None]) -> Optional[float]:
+    if sleep_hours is None or (isinstance(sleep_hours, str) and not sleep_hours.strip()):
+        return None
+    if isinstance(sleep_hours, bool):
+        raise InputValidationError("Please enter valid sleep hours between 0 and 24.")
+    try:
+        parsed = float(sleep_hours)
+    except (TypeError, ValueError) as exc:
+        raise InputValidationError("Please enter valid sleep hours between 0 and 24.") from exc
+    if parsed < 0.0 or parsed > 24.0:
+        raise InputValidationError("Please enter valid sleep hours between 0 and 24.")
+    return round(parsed, 1)

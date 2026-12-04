@@ -1,0 +1,313 @@
+{% extends "base.html" %}
+
+{% block title %}HealthTrack AI — Daily Lifestyle &amp; Symptom Tracker{% endblock %}
+
+{% block content %}
+<section class="hero-card">
+  <div class="hero-badge">Daily Wellness &amp; ML Monitoring</div>
+  <h1>Daily Food, Physical Activity &amp; Symptom Tracker</h1>
+  <p class="hero-subtitle">
+    Record your daily food habits, physical activity, and health symptoms. Each day is fed into the Kaggle-trained ML model to track condition risk and visualize your wellness progress over time.
+  </p>
+</section>
+
+<section class="progress-kpi-grid" id="tracker-kpis" aria-label="Progress Summary">
+  <article class="kpi-card">
+    <span class="kpi-label">Latest Wellness Score</span>
+    <div class="kpi-value-row">
+      <strong class="kpi-value" id="kpi-latest-wellness">{{ progress.latest_wellness }}/100</strong>
+      <span class="status-badge status-saved" id="kpi-trend">{{ progress.wellness_trend }}</span>
+    </div>
+    <small class="muted">Avg: <span id="kpi-avg-wellness">{{ progress.avg_wellness }}</span>/100 across <span id="kpi-total-days">{{ progress.total_days }}</span> day(s)</small>
+  </article>
+
+  <article class="kpi-card">
+    <span class="kpi-label">Avg Daily Activity</span>
+    <strong class="kpi-value" id="kpi-avg-activity">{{ progress.avg_activity_minutes }} min</strong>
+    <small class="muted">Target: 30+ min/day</small>
+  </article>
+
+  <article class="kpi-card">
+    <span class="kpi-label">Avg Water Intake</span>
+    <strong class="kpi-value" id="kpi-avg-water">{{ progress.avg_water_glasses }} glasses</strong>
+    <small class="muted">Target: 8 glasses/day</small>
+  </article>
+
+  <article class="kpi-card">
+    <span class="kpi-label">Symptom-Free Days</span>
+    <strong class="kpi-value" id="kpi-symptom-free">{{ progress.symptom_free_days }}</strong>
+    <small class="muted">Out of {{ progress.total_days }} logged days</small>
+  </article>
+</section>
+
+<section class="card progress-card" aria-labelledby="progress-heading">
+  <div class="summary-header">
+    <div>
+      <h2 id="progress-heading">Progress &amp; Model Insights</h2>
+      <p class="muted" id="tracker-insight-text">{{ progress.lifestyle_insight }}</p>
+    </div>
+    <div class="summary-cta-group">
+      <button type="button" id="feed-all-btn" class="btn btn-secondary btn-sm">Feed All Logs to Model</button>
+      <a href="/api/tracker/export.csv" class="btn btn-secondary btn-sm">Export CSV</a>
+    </div>
+  </div>
+
+  <div id="feed-status-banner" class="alert alert-success hidden" role="status">
+    <span id="feed-status-text"></span>
+  </div>
+
+  <div class="charts-grid" id="tracker-charts">
+    <div class="chart-panel">
+      <h3>Wellness Score Trend (0–100)</h3>
+      <div id="wellness-chart-container" class="chart-container"></div>
+    </div>
+    <div class="chart-panel">
+      <h3>Activity Minutes &amp; Symptom Count</h3>
+      <div id="activity-chart-container" class="chart-container"></div>
+    </div>
+  </div>
+
+  {% if progress.top_conditions %}
+  <div class="recurring-conditions">
+    <span class="meta-label">Most Frequent Model Predictions:</span>
+    {% for item in progress.top_conditions %}
+    <span class="pill pill-neutral">{{ item.condition }} ({{ item.count }}x)</span>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+<section class="card form-card" aria-labelledby="daily-log-heading">
+  <div class="card-header">
+    <h2 id="daily-log-heading">Record Today's Entry</h2>
+    <p class="muted">Log your food habits, physical activity, and symptoms to feed today's data into the prediction model.</p>
+  </div>
+
+  <div id="tracker-error-banner" class="alert alert-error hidden" role="alert" aria-live="assertive">
+    <span class="alert-icon" aria-hidden="true">!</span>
+    <span id="tracker-error-text"></span>
+  </div>
+
+  <div id="tracker-success-banner" class="alert alert-success hidden" role="status">
+    <span id="tracker-success-text"></span>
+  </div>
+
+  <form id="tracker-form" novalidate>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="tracker-date-input" class="form-label">Entry Date <span class="required-mark">*</span></label>
+        <input
+          type="date"
+          id="tracker-date-input"
+          name="entry_date"
+          class="form-control"
+          value="{{ today_iso }}"
+          max="{{ today_iso }}"
+        />
+      </div>
+      <div class="form-group">
+        <label for="tracker-name-input" class="form-label">Your Name (Optional)</label>
+        <input
+          type="text"
+          id="tracker-name-input"
+          name="patient_name"
+          class="form-control"
+          placeholder="e.g., Alex Morgan"
+          maxlength="120"
+          value="{{ filter_name }}"
+        />
+      </div>
+    </div>
+
+    <div class="tracker-section-divider">Food Habits</div>
+    <div class="form-row">
+      <div class="form-group">
+        <label for="tracker-diet-select" class="form-label">Diet Quality <span class="required-mark">*</span></label>
+        <select id="tracker-diet-select" name="diet_quality" class="form-control">
+          <option value="">Select diet quality...</option>
+          {% for dq in diet_qualities %}
+          <option value="{{ dq }}">{{ dq }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="tracker-water-input" class="form-label">Water Intake (Glasses, 0–30) <span class="required-mark">*</span></label>
+        <input
+          type="number"
+          id="tracker-water-input"
+          name="water_glasses"
+          class="form-control"
+          min="0"
+          max="30"
+          value="8"
+        />
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="tracker-meals-input" class="form-label">Daily Meals &amp; Food Summary <span class="required-mark">*</span></label>
+      <textarea
+        id="tracker-meals-input"
+        name="meals_summary"
+        rows="2"
+        maxlength="500"
+        class="form-control"
+        placeholder="e.g., Oatmeal with fruit, grilled salmon salad, steamed vegetables"
+      ></textarea>
+    </div>
+
+    <div class="tracker-section-divider">Physical Activity &amp; Sleep</div>
+    <div class="form-row form-row-3">
+      <div class="form-group">
+        <label for="tracker-activity-level" class="form-label">Activity Level <span class="required-mark">*</span></label>
+        <select id="tracker-activity-level" name="activity_level" class="form-control">
+          <option value="">Select activity level...</option>
+          {% for lvl in activity_levels %}
+          <option value="{{ lvl }}">{{ lvl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="tracker-activity-minutes" class="form-label">Active Minutes (0–600) <span class="required-mark">*</span></label>
+        <input
+          type="number"
+          id="tracker-activity-minutes"
+          name="activity_minutes"
+          class="form-control"
+          min="0"
+          max="600"
+          value="30"
+        />
+      </div>
+      <div class="form-group">
+        <label for="tracker-sleep-hours" class="form-label">Sleep Hours (Optional, 0–24)</label>
+        <input
+          type="number"
+          id="tracker-sleep-hours"
+          name="sleep_hours"
+          class="form-control"
+          min="0"
+          max="24"
+          step="0.5"
+          placeholder="e.g., 7.5"
+        />
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="tracker-activity-type" class="form-label">Activity Description (Optional)</label>
+      <input
+        type="text"
+        id="tracker-activity-type"
+        name="activity_type"
+        class="form-control"
+        maxlength="120"
+        placeholder="e.g., 30 min brisk walk and stretching"
+      />
+    </div>
+
+    <div class="tracker-section-divider">Daily Health Symptoms (Fed to ML Model)</div>
+    <div class="form-group">
+      <label class="db-checkbox-label">
+        <input type="checkbox" id="tracker-no-symptoms" name="no_symptoms" />
+        No symptoms today (feeling healthy)
+      </label>
+    </div>
+
+    <div class="form-group" id="tracker-symptoms-group">
+      <label for="tracker-symptoms-input" class="form-label">Symptoms <span class="required-mark">*</span></label>
+      <textarea
+        id="tracker-symptoms-input"
+        name="symptoms"
+        rows="2"
+        maxlength="1000"
+        class="form-control"
+        placeholder="e.g., fatigue, headache, cough"
+      ></textarea>
+      <div class="chip-grid tracker-chips-wrap" id="tracker-symptom-chips">
+        {% for sym in featured_symptoms[:12] %}
+        <button type="button" class="symptom-chip" data-symptom="{{ sym }}" aria-pressed="false">+ {{ sym }}</button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" id="tracker-submit-btn" class="btn btn-primary">Log Day &amp; Feed to Model</button>
+      <button type="button" id="tracker-clear-btn" class="btn btn-secondary">Clear</button>
+    </div>
+  </form>
+</section>
+
+<section class="card" aria-labelledby="history-heading">
+  <div class="summary-header">
+    <div>
+      <h2 id="history-heading">Daily Progress Log</h2>
+      <p class="muted">Chronological log of food habits, activity, symptoms, and ML model evaluations.</p>
+    </div>
+  </div>
+
+  {% if not logs %}
+  <div class="empty-state">
+    <p>No daily entries logged yet. Submit your first check-in above to start tracking progress.</p>
+  </div>
+  {% else %}
+  <div class="table-responsive">
+    <table class="db-table" id="daily-logs-table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>User</th>
+          <th>Food Habits</th>
+          <th>Physical Activity</th>
+          <th>Health Symptoms</th>
+          <th>ML Model Prediction</th>
+          <th>Wellness</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in logs %}
+        <tr data-log-id="{{ item.id }}">
+          <td class="nowrap"><strong>{{ item.entry_date }}</strong></td>
+          <td>{{ item.patient_name }}</td>
+          <td>
+            <div class="cell-primary">{{ item.diet_quality }} ({{ item.water_glasses }} glasses)</div>
+            <div class="cell-sub">{{ item.meals_summary }}</div>
+          </td>
+          <td>
+            <div class="cell-primary">{{ item.activity_level }} &middot; {{ item.activity_minutes }} min</div>
+            {% if item.activity_type %}<div class="cell-sub">{{ item.activity_type }}</div>{% endif %}
+            {% if item.sleep_hours is not none %}<div class="cell-sub">Sleep: {{ item.sleep_hours }}h</div>{% endif %}
+          </td>
+          <td>
+            <div>{{ item.raw_symptoms }}</div>
+            {% if item.matched_symptoms %}
+            <div class="pill-list cell-pills">
+              {% for sym in item.matched_symptoms %}
+              <span class="pill pill-teal">{{ sym }}</span>
+              {% endfor %}
+            </div>
+            {% endif %}
+          </td>
+          <td>
+            <div class="cell-primary">{{ item.top_condition }}</div>
+            <div class="cell-sub">{{ "%.1f"|format(item.top_confidence) }}% confidence</div>
+          </td>
+          <td>
+            <span class="status-badge {% if item.wellness_score >= 70 %}status-saved{% else %}status-logged{% endif %}">
+              {{ item.wellness_score }}/100
+            </span>
+          </td>
+          <td>
+            <button type="button" class="btn btn-danger btn-sm delete-daily-btn" data-log-id="{{ item.id }}">Delete</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+
+<script id="tracker-series-data" type="application/json">{{ progress.series | tojson }}</script>
+{% endblock %}

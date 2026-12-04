@@ -18,6 +18,7 @@
       </a>
       <nav class="site-nav" aria-label="Primary Navigation">
         <a href="/" class="nav-link {% if request.url.path == '/' %}active{% endif %}">Symptom Checker</a>
+        <a href="/tracker" class="nav-link {% if request.url.path == '/tracker' %}active{% endif %}">Daily Tracker</a>
         <a href="/saved" class="nav-link {% if request.url.path == '/saved' %}active{% endif %}">
           Saved Results
           <span class="badge-count" id="nav-saved-count">{{ saved_count | default(0) }}</span>

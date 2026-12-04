@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
@@ -9,13 +10,24 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from backend.schemas import PredictRequest, PredictResponse, SaveResultRequest, SavedResultRecord
+from backend.schemas import (
+    DailyLogRequest,
+    DailyLogResponse,
+    PredictRequest,
+    PredictResponse,
+    SaveResultRequest,
+    SavedResultRecord,
+)
 from backend.services import (
     MEDICAL_DISCLAIMER,
     PREDICTION_ERROR,
     SymptomService,
 )
-from backend.validators import InputValidationError
+from backend.validators import (
+    VALID_ACTIVITY_LEVELS,
+    VALID_DIET_QUALITIES,
+    InputValidationError,
+)
 from ml.model import PredictionUnavailableError
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -210,6 +222,110 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                 "disclaimer": MEDICAL_DISCLAIMER,
             },
         )
+
+    @app.get("/tracker", response_class=HTMLResponse)
+    async def tracker_page(request: Request, patient_name: str = "") -> HTMLResponse:
+        svc = _svc()
+        safe_name = patient_name.strip()[:120]
+        symptoms_info = svc.get_available_symptoms()
+        stats = svc.get_database_stats()
+        logs = svc.list_daily_logs(patient_name=safe_name)
+        progress = svc.get_tracker_progress(patient_name=safe_name)
+        return templates.TemplateResponse(
+            request=request,
+            name="tracker.html",
+            context={
+                "featured_symptoms": symptoms_info["featured"],
+                "diet_qualities": VALID_DIET_QUALITIES,
+                "activity_levels": VALID_ACTIVITY_LEVELS,
+                "today_iso": date.today().isoformat(),
+                "logs": logs,
+                "progress": progress,
+                "filter_name": safe_name,
+                "saved_count": stats["saved_records"],
+                "total_records": stats["total_records"],
+                "daily_logs_count": stats["daily_logs"],
+                "disclaimer": MEDICAL_DISCLAIMER,
+            },
+        )
+
+    @app.get("/api/tracker")
+    async def api_list_tracker(patient_name: str = "") -> dict:
+        svc = _svc()
+        safe_name = patient_name.strip()[:120]
+        return {
+            "items": svc.list_daily_logs(patient_name=safe_name),
+            "progress": svc.get_tracker_progress(patient_name=safe_name),
+        }
+
+    @app.post("/api/tracker", response_model=DailyLogResponse, status_code=status.HTTP_201_CREATED)
+    async def api_create_tracker_entry(payload: DailyLogRequest) -> JSONResponse:
+        svc = _svc()
+        try:
+            entry = svc.log_daily_entry(
+                entry_date=payload.entry_date,
+                patient_name=payload.patient_name,
+                diet_quality=payload.diet_quality,
+                meals_summary=payload.meals_summary,
+                water_glasses=payload.water_glasses,
+                activity_level=payload.activity_level,
+                activity_minutes=payload.activity_minutes,
+                activity_type=payload.activity_type,
+                sleep_hours=payload.sleep_hours,
+                no_symptoms=payload.no_symptoms,
+                symptoms=payload.symptoms,
+            )
+            return JSONResponse(status_code=status.HTTP_201_CREATED, content=entry)
+        except InputValidationError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"error": str(exc), "detail": str(exc)},
+            )
+        except PredictionUnavailableError:
+            status_code = (
+                status.HTTP_503_SERVICE_UNAVAILABLE
+                if svc.model is None
+                else status.HTTP_422_UNPROCESSABLE_CONTENT
+            )
+            return JSONResponse(
+                status_code=status_code,
+                content={"error": PREDICTION_ERROR, "detail": PREDICTION_ERROR},
+            )
+
+    @app.post("/api/tracker/feed-all")
+    async def api_feed_daily_logs(patient_name: str = "") -> JSONResponse:
+        svc = _svc()
+        try:
+            result = svc.feed_daily_logs_to_model(patient_name=patient_name.strip()[:120])
+            return JSONResponse(status_code=status.HTTP_200_OK, content=result)
+        except PredictionUnavailableError:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"error": PREDICTION_ERROR, "detail": PREDICTION_ERROR},
+            )
+
+    @app.get("/api/tracker/export.csv")
+    async def api_export_tracker_csv() -> PlainTextResponse:
+        csv_content = _svc().export_daily_logs_csv()
+        headers = {
+            "Content-Disposition": 'attachment; filename="healthtrack-daily-logs.csv"'
+        }
+        return PlainTextResponse(content=csv_content, media_type="text/csv", headers=headers)
+
+    @app.delete("/api/tracker/{log_id}")
+    async def api_delete_tracker_entry(log_id: int) -> dict:
+        if log_id < 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Log ID must be a positive integer.",
+            )
+        deleted = _svc().delete_daily_log(log_id)
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Daily log not found.",
+            )
+        return {"deleted": True, "id": log_id}
 
     @app.post("/api/predict", response_model=PredictResponse)
     async def api_predict(payload: PredictRequest) -> JSONResponse:

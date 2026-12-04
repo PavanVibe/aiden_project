@@ -30,6 +30,30 @@ CREATE TABLE IF NOT EXISTS user_symptom_records (
 
 CREATE INDEX IF NOT EXISTS idx_records_created_at ON user_symptom_records (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_records_is_saved ON user_symptom_records (is_saved);
+
+CREATE TABLE IF NOT EXISTS daily_health_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    log_id TEXT NOT NULL UNIQUE,
+    entry_date TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    patient_name TEXT NOT NULL DEFAULT 'Anonymous',
+    diet_quality TEXT NOT NULL,
+    meals_summary TEXT NOT NULL,
+    water_glasses INTEGER NOT NULL DEFAULT 0,
+    activity_level TEXT NOT NULL,
+    activity_minutes INTEGER NOT NULL DEFAULT 0,
+    activity_type TEXT NOT NULL DEFAULT '',
+    sleep_hours REAL,
+    no_symptoms INTEGER NOT NULL DEFAULT 0,
+    raw_symptoms TEXT NOT NULL,
+    matched_symptoms_json TEXT NOT NULL,
+    top_condition TEXT NOT NULL,
+    top_confidence REAL NOT NULL,
+    predictions_json TEXT NOT NULL,
+    wellness_score INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_entry_date ON daily_health_logs (entry_date DESC, id DESC);
 """
 
 
@@ -203,4 +227,131 @@ class SymptomDatabase:
             saved = conn.execute(
                 "SELECT COUNT(*) FROM user_symptom_records WHERE is_saved = 1"
             ).fetchone()[0]
-        return {"total_records": int(total), "saved_records": int(saved)}
+            daily = conn.execute("SELECT COUNT(*) FROM daily_health_logs").fetchone()[0]
+        return {
+            "total_records": int(total),
+            "saved_records": int(saved),
+            "daily_logs": int(daily),
+        }
+
+    @staticmethod
+    def _row_to_daily_log(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "log_id": row["log_id"],
+            "entry_date": row["entry_date"],
+            "created_at": row["created_at"],
+            "patient_name": row["patient_name"],
+            "diet_quality": row["diet_quality"],
+            "meals_summary": row["meals_summary"],
+            "water_glasses": row["water_glasses"],
+            "activity_level": row["activity_level"],
+            "activity_minutes": row["activity_minutes"],
+            "activity_type": row["activity_type"] or "",
+            "sleep_hours": row["sleep_hours"],
+            "no_symptoms": bool(row["no_symptoms"]),
+            "raw_symptoms": row["raw_symptoms"],
+            "matched_symptoms": json.loads(row["matched_symptoms_json"]),
+            "top_condition": row["top_condition"],
+            "top_confidence": row["top_confidence"],
+            "predictions": json.loads(row["predictions_json"]),
+            "wellness_score": row["wellness_score"],
+        }
+
+    def insert_daily_log(self, log: dict[str, Any]) -> dict[str, Any]:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO daily_health_logs (
+                    log_id, entry_date, created_at, patient_name,
+                    diet_quality, meals_summary, water_glasses,
+                    activity_level, activity_minutes, activity_type, sleep_hours,
+                    no_symptoms, raw_symptoms, matched_symptoms_json,
+                    top_condition, top_confidence, predictions_json, wellness_score
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    log["log_id"],
+                    log["entry_date"],
+                    log["created_at"],
+                    log.get("patient_name") or "Anonymous",
+                    log["diet_quality"],
+                    log["meals_summary"],
+                    int(log["water_glasses"]),
+                    log["activity_level"],
+                    int(log["activity_minutes"]),
+                    log.get("activity_type") or "",
+                    log.get("sleep_hours"),
+                    1 if log.get("no_symptoms") else 0,
+                    log["raw_symptoms"],
+                    json.dumps(log["matched_symptoms"]),
+                    log["top_condition"],
+                    float(log["top_confidence"]),
+                    json.dumps(log["predictions"]),
+                    int(log["wellness_score"]),
+                ),
+            )
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM daily_health_logs WHERE log_id = ?",
+                (log["log_id"],),
+            ).fetchone()
+        assert row is not None
+        return self._row_to_daily_log(row)
+
+    def update_daily_log_prediction(
+        self,
+        log_id: str,
+        matched_symptoms: list[str],
+        top_condition: str,
+        top_confidence: float,
+        predictions: list[dict[str, Any]],
+        wellness_score: int,
+    ) -> Optional[dict[str, Any]]:
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE daily_health_logs
+                SET matched_symptoms_json = ?,
+                    top_condition = ?,
+                    top_confidence = ?,
+                    predictions_json = ?,
+                    wellness_score = ?
+                WHERE log_id = ?
+                """,
+                (
+                    json.dumps(matched_symptoms),
+                    top_condition,
+                    float(top_confidence),
+                    json.dumps(predictions),
+                    int(wellness_score),
+                    log_id,
+                ),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = conn.execute(
+                "SELECT * FROM daily_health_logs WHERE log_id = ?",
+                (log_id,),
+            ).fetchone()
+        return self._row_to_daily_log(row) if row is not None else None
+
+    def list_daily_logs(self, patient_name: str = "", ascending: bool = False) -> list[dict[str, Any]]:
+        query = "SELECT * FROM daily_health_logs WHERE 1=1"
+        params: list[Any] = []
+        if patient_name.strip():
+            query += " AND patient_name LIKE ?"
+            params.append(f"%{patient_name.strip()}%")
+        order = "ASC" if ascending else "DESC"
+        query += f" ORDER BY entry_date {order}, id {order}"
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+        return [self._row_to_daily_log(row) for row in rows]
+
+    def delete_daily_log(self, log_id_int: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM daily_health_logs WHERE id = ?",
+                (log_id_int,),
+            )
+            return cur.rowcount > 0

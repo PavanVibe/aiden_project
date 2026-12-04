@@ -21,6 +21,7 @@
   - Displays the **top 5 potential conditions** (always at least 3) with confidence scores, progress bars, matched symptoms, and pre-visit care guidance.
   - Persists all user data, symptoms, and predictions in a **SQLite database table** (`user_symptom_records` in `data/healthtrack.db` via [`backend/database.py`](backend/database.py)).
   - **Database Table UI (`/database`):** Searchable table displaying every stored submission with patient details, symptoms, predictions, saved status, row deletion, and CSV export (`/api/records/export.csv`).
+  - **Daily Wellness & Symptom Tracker (`/tracker`):** Records daily food habits (diet quality, meals summary, water intake), physical activity (level, active minutes, activity type, sleep hours), and daily symptoms, feeds each entry to the Kaggle-trained ML model, stores history in `daily_health_logs`, and visualizes wellness/activity/symptom progress charts.
   - **Save Results** marks an assessment as saved in the database with optional personal notes for a doctor's visit.
   - **Download Report (`.txt`)** or **Print Summary** for sharing at an appointment.
 - **Graceful Error Handling:**
@@ -48,7 +49,8 @@ aiden_project/
 │       ├── database.html    # Searchable SQLite records table view
 │       ├── index.html       # Symptom input form page
 │       ├── results.html     # Ranked conditions & save/export page
-│       └── saved.html       # Saved assessments history page
+│       ├── saved.html       # Saved assessments history page
+│       └── tracker.html     # Daily food, activity, symptoms & progress tracker page
 ├── ml/
 │   ├── download_kaggle.py   # Downloads & extracts the Kaggle dataset
 │   ├── preprocessing.py     # Text normalization, synonym matching, IDF vectorizer

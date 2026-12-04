@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 import csv
 import io
 import json
@@ -15,12 +16,19 @@ from backend.validators import (
     EmptySymptomError,
     InputValidationError,
     is_valid_prediction_id,
+    validate_activity_level,
+    validate_activity_type,
+    validate_bounded_int,
+    validate_diet_quality,
     validate_duration,
+    validate_entry_date,
+    validate_meals_summary,
     validate_patient_age,
     validate_patient_email,
     validate_patient_name,
     validate_patient_note,
     validate_severity,
+    validate_sleep_hours,
     validate_symptoms,
 )
 from ml.model import PredictionUnavailableError, SymptomNaiveBayesClassifier
@@ -162,21 +170,7 @@ class SymptomService:
         if len(predictions) < 3:
             raise PredictionUnavailableError(PREDICTION_ERROR)
 
-        enriched_predictions: list[dict[str, Any]] = []
-        for item in predictions:
-            meta = self.condition_metadata.get(item["condition"], {})
-            enriched_predictions.append(
-                {
-                    "condition": item["condition"],
-                    "confidence": item["confidence"],
-                    "confidence_percent": item["confidence_percent"],
-                    "matching_symptoms": item["matching_symptoms"],
-                    "category": meta.get("category", "General"),
-                    "urgency": meta.get("urgency", "Routine"),
-                    "description": meta.get("description", ""),
-                    "guidance": meta.get("guidance", ""),
-                }
-            )
+        enriched_predictions = self._enrich_predictions(predictions)
 
         prediction_id = uuid.uuid4().hex[:12]
         record = {
@@ -282,6 +276,335 @@ class SymptomService:
                     rec["top_confidence"],
                     "Yes" if rec["is_saved"] else "No",
                     rec["patient_note"],
+                ]
+            )
+        return output.getvalue()
+
+    def _enrich_predictions(self, predictions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        enriched: list[dict[str, Any]] = []
+        for item in predictions:
+            meta = self.condition_metadata.get(item["condition"], {})
+            enriched.append(
+                {
+                    "condition": item["condition"],
+                    "confidence": item["confidence"],
+                    "confidence_percent": item["confidence_percent"],
+                    "matching_symptoms": item["matching_symptoms"],
+                    "category": meta.get("category", "General"),
+                    "urgency": meta.get("urgency", "Routine"),
+                    "description": meta.get("description", ""),
+                    "guidance": meta.get("guidance", ""),
+                }
+            )
+        return enriched
+
+    @staticmethod
+    def compute_wellness_score(
+        diet_quality: str,
+        water_glasses: int,
+        activity_level: str,
+        activity_minutes: int,
+        sleep_hours: Optional[float],
+        symptom_count: int,
+    ) -> int:
+        diet_points = {
+            "High Fiber / Whole Foods": 24,
+            "Balanced": 22,
+            "Hydrated / Light": 18,
+            "Low Appetite / Fasting": 12,
+            "High Sugar / Processed": 8,
+        }.get(diet_quality, 15)
+        hydration_points = min(11, round(water_glasses * 1.375))
+        activity_level_bonus = {
+            "Vigorous": 12,
+            "Moderate": 10,
+            "Light": 6,
+            "Sedentary": 2,
+        }.get(activity_level, 4)
+        activity_min_points = min(18, round(activity_minutes * 0.4))
+        if sleep_hours is None:
+            sleep_points = 10
+        elif 7.0 <= sleep_hours <= 9.0:
+            sleep_points = 15
+        elif 6.0 <= sleep_hours <= 10.0:
+            sleep_points = 11
+        else:
+            sleep_points = 6
+
+        symptom_points = max(0, 20 - (symptom_count * 5))
+        raw_score = (
+            diet_points
+            + hydration_points
+            + activity_level_bonus
+            + activity_min_points
+            + sleep_points
+            + symptom_points
+        )
+        return max(0, min(100, int(raw_score)))
+
+    def _run_model_for_daily_symptoms(
+        self,
+        symptoms: Union[str, list[str], None],
+        no_symptoms: bool,
+    ) -> tuple[str, list[str], str, float, list[dict[str, Any]]]:
+        if no_symptoms:
+            return "None reported", [], "No Symptoms Reported", 100.0, []
+
+        model_input, raw_display = self.normalize_raw_symptoms(symptoms)
+        if self.model is None or not self.model.is_fitted:
+            raise PredictionUnavailableError(PREDICTION_ERROR)
+
+        try:
+            raw_result = self.model.predict(model_input, top_k=5)
+        except PredictionUnavailableError:
+            raise
+        except Exception as exc:
+            logger.exception("Unexpected error during daily model prediction: %s", exc)
+            raise PredictionUnavailableError(PREDICTION_ERROR) from exc
+
+        predictions = self._enrich_predictions(raw_result.get("predictions", []))
+        if len(predictions) < 3:
+            raise PredictionUnavailableError(PREDICTION_ERROR)
+
+        top_cond = predictions[0]["condition"]
+        top_conf = float(predictions[0]["confidence_percent"])
+        return raw_display, raw_result["matched_symptoms"], top_cond, top_conf, predictions
+
+    def log_daily_entry(
+        self,
+        entry_date: Optional[str],
+        patient_name: Optional[str],
+        diet_quality: str,
+        meals_summary: str,
+        water_glasses: Union[int, str, None],
+        activity_level: str,
+        activity_minutes: Union[int, str, None],
+        activity_type: Optional[str],
+        sleep_hours: Union[float, int, str, None],
+        no_symptoms: bool,
+        symptoms: Union[str, list[str], None],
+    ) -> dict[str, Any]:
+        clean_date = validate_entry_date(entry_date)
+        clean_name = validate_patient_name(patient_name)
+        clean_diet = validate_diet_quality(diet_quality)
+        clean_meals = validate_meals_summary(meals_summary)
+        clean_water = validate_bounded_int(water_glasses, 0, 30, "water glasses", default=0)
+        clean_act_level = validate_activity_level(activity_level)
+        clean_act_min = validate_bounded_int(activity_minutes, 0, 600, "activity minutes", default=0)
+        clean_act_type = validate_activity_type(activity_type)
+        clean_sleep = validate_sleep_hours(sleep_hours)
+
+        raw_sym, matched_sym, top_cond, top_conf, predictions = self._run_model_for_daily_symptoms(
+            symptoms=symptoms,
+            no_symptoms=no_symptoms,
+        )
+        wellness = self.compute_wellness_score(
+            diet_quality=clean_diet,
+            water_glasses=clean_water,
+            activity_level=clean_act_level,
+            activity_minutes=clean_act_min,
+            sleep_hours=clean_sleep,
+            symptom_count=len(matched_sym),
+        )
+
+        entry = {
+            "log_id": uuid.uuid4().hex[:12],
+            "entry_date": clean_date,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "patient_name": clean_name,
+            "diet_quality": clean_diet,
+            "meals_summary": clean_meals,
+            "water_glasses": clean_water,
+            "activity_level": clean_act_level,
+            "activity_minutes": clean_act_min,
+            "activity_type": clean_act_type,
+            "sleep_hours": clean_sleep,
+            "no_symptoms": bool(no_symptoms),
+            "raw_symptoms": raw_sym,
+            "matched_symptoms": matched_sym,
+            "top_condition": top_cond,
+            "top_confidence": top_conf,
+            "predictions": predictions,
+            "wellness_score": wellness,
+        }
+        return self.db.insert_daily_log(entry)
+
+    def feed_daily_logs_to_model(self, patient_name: str = "") -> dict[str, Any]:
+        if self.model is None or not self.model.is_fitted:
+            raise PredictionUnavailableError(PREDICTION_ERROR)
+
+        logs = self.db.list_daily_logs(patient_name=patient_name, ascending=True)
+        updated_count = 0
+        for log in logs:
+            raw_sym, matched_sym, top_cond, top_conf, predictions = self._run_model_for_daily_symptoms(
+                symptoms=log["raw_symptoms"],
+                no_symptoms=log["no_symptoms"],
+            )
+            wellness = self.compute_wellness_score(
+                diet_quality=log["diet_quality"],
+                water_glasses=log["water_glasses"],
+                activity_level=log["activity_level"],
+                activity_minutes=log["activity_minutes"],
+                sleep_hours=log["sleep_hours"],
+                symptom_count=len(matched_sym),
+            )
+            self.db.update_daily_log_prediction(
+                log_id=log["log_id"],
+                matched_symptoms=matched_sym,
+                top_condition=top_cond,
+                top_confidence=top_conf,
+                predictions=predictions,
+                wellness_score=wellness,
+            )
+            updated_count += 1
+
+        return {
+            "evaluated_logs": updated_count,
+            "progress": self.get_tracker_progress(patient_name=patient_name),
+        }
+
+    def list_daily_logs(self, patient_name: str = "") -> list[dict[str, Any]]:
+        return self.db.list_daily_logs(patient_name=patient_name, ascending=False)
+
+    def delete_daily_log(self, log_id_int: int) -> bool:
+        return self.db.delete_daily_log(log_id_int)
+
+    def get_tracker_progress(self, patient_name: str = "") -> dict[str, Any]:
+        logs = self.db.list_daily_logs(patient_name=patient_name, ascending=True)
+        total = len(logs)
+        if total == 0:
+            return {
+                "total_days": 0,
+                "latest_wellness": 0,
+                "avg_wellness": 0.0,
+                "avg_activity_minutes": 0.0,
+                "avg_water_glasses": 0.0,
+                "symptom_free_days": 0,
+                "wellness_trend": "No entries yet",
+                "wellness_delta": 0.0,
+                "top_conditions": [],
+                "lifestyle_insight": "Log your daily food habits, physical activity, and symptoms to see trends and model predictions over time.",
+                "series": [],
+            }
+
+        wellness_vals = [item["wellness_score"] for item in logs]
+        activity_vals = [item["activity_minutes"] for item in logs]
+        water_vals = [item["water_glasses"] for item in logs]
+        symptom_free = sum(1 for item in logs if len(item["matched_symptoms"]) == 0)
+
+        if total >= 2:
+            mid = max(1, total // 2)
+            early_avg = sum(wellness_vals[:mid]) / mid
+            recent_avg = sum(wellness_vals[mid:]) / len(wellness_vals[mid:])
+            delta = round(recent_avg - early_avg, 1)
+            if delta >= 3.0:
+                trend = "Improving"
+            elif delta <= -3.0:
+                trend = "Needs Attention"
+            else:
+                trend = "Steady"
+        else:
+            delta = 0.0
+            trend = "Baseline Logged"
+
+        cond_counts = Counter(
+            item["top_condition"]
+            for item in logs
+            if item["top_condition"] and item["top_condition"] != "No Symptoms Reported"
+        )
+        top_conditions = [{"condition": c, "count": n} for c, n in cond_counts.most_common(4)]
+
+        active_days = [item for item in logs if item["activity_minutes"] >= 30]
+        sedentary_days = [item for item in logs if item["activity_minutes"] < 30]
+        if active_days and sedentary_days:
+            avg_sym_active = sum(len(x["matched_symptoms"]) for x in active_days) / len(active_days)
+            avg_sym_sed = sum(len(x["matched_symptoms"]) for x in sedentary_days) / len(sedentary_days)
+            if avg_sym_active < avg_sym_sed:
+                insight = (
+                    f"Days with >=30 min activity averaged {avg_sym_active:.1f} symptoms vs "
+                    f"{avg_sym_sed:.1f} on lower-activity days."
+                )
+            else:
+                insight = (
+                    f"Average wellness score is {sum(wellness_vals) / total:.1f}/100 across "
+                    f"{total} logged entries."
+                )
+        else:
+            insight = (
+                f"Average wellness score is {sum(wellness_vals) / total:.1f}/100 with "
+                f"{sum(activity_vals) / total:.0f} min average daily activity."
+            )
+
+        series = [
+            {
+                "entry_date": item["entry_date"],
+                "wellness_score": item["wellness_score"],
+                "activity_minutes": item["activity_minutes"],
+                "water_glasses": item["water_glasses"],
+                "symptom_count": len(item["matched_symptoms"]),
+                "top_condition": item["top_condition"],
+                "top_confidence": item["top_confidence"],
+            }
+            for item in logs
+        ]
+
+        return {
+            "total_days": total,
+            "latest_wellness": wellness_vals[-1],
+            "avg_wellness": round(sum(wellness_vals) / total, 1),
+            "avg_activity_minutes": round(sum(activity_vals) / total, 1),
+            "avg_water_glasses": round(sum(water_vals) / total, 1),
+            "symptom_free_days": symptom_free,
+            "wellness_trend": trend,
+            "wellness_delta": delta,
+            "top_conditions": top_conditions,
+            "lifestyle_insight": insight,
+            "series": series,
+        }
+
+    def export_daily_logs_csv(self) -> str:
+        logs = self.db.list_daily_logs(ascending=False)
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(
+            [
+                "id",
+                "log_id",
+                "entry_date",
+                "patient_name",
+                "diet_quality",
+                "meals_summary",
+                "water_glasses",
+                "activity_level",
+                "activity_minutes",
+                "activity_type",
+                "sleep_hours",
+                "raw_symptoms",
+                "matched_symptoms",
+                "top_condition",
+                "top_confidence_percent",
+                "wellness_score",
+            ]
+        )
+        for item in logs:
+            writer.writerow(
+                [
+                    item["id"],
+                    item["log_id"],
+                    item["entry_date"],
+                    item["patient_name"],
+                    item["diet_quality"],
+                    item["meals_summary"],
+                    item["water_glasses"],
+                    item["activity_level"],
+                    item["activity_minutes"],
+                    item["activity_type"],
+                    item["sleep_hours"] if item["sleep_hours"] is not None else "",
+                    item["raw_symptoms"],
+                    "; ".join(item["matched_symptoms"]),
+                    item["top_condition"],
+                    item["top_confidence"],
+                    item["wellness_score"],
                 ]
             )
         return output.getvalue()

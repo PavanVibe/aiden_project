@@ -394,10 +394,462 @@
     });
   }
 
+  function renderTrackerCharts(series) {
+    const wellnessEl = document.getElementById("wellness-chart-container");
+    const activityEl = document.getElementById("activity-chart-container");
+    if (!wellnessEl || !activityEl) return;
+
+    if (!Array.isArray(series) || series.length === 0) {
+      const emptyMsg = '<p class="muted">Log at least 1 day to display progress charts.</p>';
+      wellnessEl.innerHTML = emptyMsg;
+      activityEl.innerHTML = emptyMsg;
+      return;
+    }
+
+    const w = 360;
+    const h = 145;
+    const padX = 28;
+    const padY = 18;
+    const plotW = w - padX * 2;
+    const plotH = h - padY * 2;
+    const n = series.length;
+
+    const points = series.map((item, i) => {
+      const x = n === 1 ? padX + plotW / 2 : padX + (i / (n - 1)) * plotW;
+      const y = padY + plotH - (Math.max(0, Math.min(100, item.wellness_score)) / 100) * plotH;
+      return { x, y, item };
+    });
+
+    const polyline = points.map((p) => p.x.toFixed(1) + "," + p.y.toFixed(1)).join(" ");
+    const dots = points
+      .map(
+        (p) =>
+          '<circle cx="' +
+          p.x.toFixed(1) +
+          '" cy="' +
+          p.y.toFixed(1) +
+          '" r="4.5" fill="#0d9488"><title>' +
+          p.item.entry_date +
+          ": Wellness " +
+          p.item.wellness_score +
+          "/100 (" +
+          p.item.top_condition +
+          ")</title></circle>"
+      )
+      .join("");
+    const labels = points
+      .filter((_, i) => n <= 6 || i === 0 || i === n - 1 || i % Math.ceil(n / 4) === 0)
+      .map(
+        (p) =>
+          '<text x="' +
+          p.x.toFixed(1) +
+          '" y="' +
+          (h - 2) +
+          '" font-size="9" fill="#475569" text-anchor="middle">' +
+          p.item.entry_date.slice(5) +
+          "</text>"
+      )
+      .join("");
+
+    wellnessEl.innerHTML =
+      '<svg class="chart-svg" viewBox="0 0 ' +
+      w +
+      " " +
+      h +
+      '" role="img" aria-label="Wellness score progress chart">' +
+      '<line x1="' +
+      padX +
+      '" y1="' +
+      (padY + plotH) +
+      '" x2="' +
+      (w - padX) +
+      '" y2="' +
+      (padY + plotH) +
+      '" stroke="#cbd5e1" />' +
+      (n > 1
+        ? '<polyline fill="none" stroke="#0d9488" stroke-width="2.5" points="' + polyline + '" />'
+        : "") +
+      dots +
+      labels +
+      "</svg>";
+
+    const maxAct = Math.max(60, ...series.map((s) => s.activity_minutes));
+    const barSlot = plotW / n;
+    const barW = Math.min(28, Math.max(8, barSlot * 0.55));
+    const bars = series
+      .map((item, i) => {
+        const cx = padX + barSlot * i + barSlot / 2;
+        const barH = (item.activity_minutes / maxAct) * plotH;
+        const bx = cx - barW / 2;
+        const by = padY + plotH - barH;
+        const symDotY = padY + plotH - Math.min(1, item.symptom_count / 6) * plotH;
+        return (
+          '<rect x="' +
+          bx.toFixed(1) +
+          '" y="' +
+          by.toFixed(1) +
+          '" width="' +
+          barW.toFixed(1) +
+          '" height="' +
+          barH.toFixed(1) +
+          '" rx="3" fill="#99f6e4" stroke="#0d9488" stroke-width="1"><title>' +
+          item.entry_date +
+          ": " +
+          item.activity_minutes +
+          " min activity, " +
+          item.symptom_count +
+          " symptom(s)</title></rect>" +
+          '<circle cx="' +
+          cx.toFixed(1) +
+          '" cy="' +
+          symDotY.toFixed(1) +
+          '" r="4" fill="#b91c1c"><title>' +
+          item.symptom_count +
+          " symptom(s)</title></circle>"
+        );
+      })
+      .join("");
+
+    activityEl.innerHTML =
+      '<svg class="chart-svg" viewBox="0 0 ' +
+      w +
+      " " +
+      h +
+      '" role="img" aria-label="Activity minutes and symptom count chart">' +
+      '<line x1="' +
+      padX +
+      '" y1="' +
+      (padY + plotH) +
+      '" x2="' +
+      (w - padX) +
+      '" y2="' +
+      (padY + plotH) +
+      '" stroke="#cbd5e1" />' +
+      bars +
+      labels +
+      "</svg>";
+  }
+
+  function initTrackerPage() {
+    const form = document.getElementById("tracker-form");
+    const seriesScript = document.getElementById("tracker-series-data");
+    if (seriesScript) {
+      try {
+        renderTrackerCharts(JSON.parse(seriesScript.textContent || "[]"));
+      } catch (_err) {
+        renderTrackerCharts([]);
+      }
+    }
+
+    const feedAllBtn = document.getElementById("feed-all-btn");
+    const feedBanner = document.getElementById("feed-status-banner");
+    const feedText = document.getElementById("feed-status-text");
+    if (feedAllBtn) {
+      feedAllBtn.addEventListener("click", async () => {
+        feedAllBtn.disabled = true;
+        feedAllBtn.textContent = "Feeding Model...";
+        try {
+          const response = await fetch("/api/tracker/feed-all", { method: "POST" });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(data.error || data.detail || UNAVAILABLE_ERROR);
+          }
+          if (feedBanner && feedText) {
+            feedText.textContent =
+              "Evaluated " + data.evaluated_logs + " daily log(s) with the ML model.";
+            feedBanner.classList.remove("hidden");
+          }
+          setTimeout(() => window.location.reload(), 600);
+        } catch (err) {
+          if (feedBanner && feedText) {
+            feedText.textContent = err.message || UNAVAILABLE_ERROR;
+            feedBanner.classList.remove("hidden");
+          }
+        } finally {
+          feedAllBtn.disabled = false;
+          feedAllBtn.textContent = "Feed All Logs to Model";
+        }
+      });
+    }
+
+    const dailyTable = document.getElementById("daily-logs-table");
+    if (dailyTable) {
+      dailyTable.addEventListener("click", async (event) => {
+        const btn = event.target.closest(".delete-daily-btn");
+        if (!btn) return;
+        const logId = btn.dataset.logId;
+        if (!logId) return;
+        btn.disabled = true;
+        try {
+          const response = await fetch("/api/tracker/" + encodeURIComponent(logId), {
+            method: "DELETE",
+          });
+          if (!response.ok) throw new Error("Delete failed");
+          window.location.reload();
+        } catch (_err) {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    if (!form) return;
+
+    const dateInput = document.getElementById("tracker-date-input");
+    const nameInput = document.getElementById("tracker-name-input");
+    const dietSelect = document.getElementById("tracker-diet-select");
+    const waterInput = document.getElementById("tracker-water-input");
+    const mealsInput = document.getElementById("tracker-meals-input");
+    const actLevelSelect = document.getElementById("tracker-activity-level");
+    const actMinInput = document.getElementById("tracker-activity-minutes");
+    const sleepInput = document.getElementById("tracker-sleep-hours");
+    const actTypeInput = document.getElementById("tracker-activity-type");
+    const noSymCheck = document.getElementById("tracker-no-symptoms");
+    const symGroup = document.getElementById("tracker-symptoms-group");
+    const symInput = document.getElementById("tracker-symptoms-input");
+    const symChips = document.getElementById("tracker-symptom-chips");
+    const submitBtn = document.getElementById("tracker-submit-btn");
+    const clearBtn = document.getElementById("tracker-clear-btn");
+    const errBanner = document.getElementById("tracker-error-banner");
+    const errText = document.getElementById("tracker-error-text");
+    const okBanner = document.getElementById("tracker-success-banner");
+    const okText = document.getElementById("tracker-success-text");
+
+    const trackedFields = [
+      dateInput,
+      nameInput,
+      dietSelect,
+      waterInput,
+      mealsInput,
+      actLevelSelect,
+      actMinInput,
+      sleepInput,
+      actTypeInput,
+      symInput,
+    ];
+
+    function showTrackerErr(msg, el) {
+      if (errBanner && errText) {
+        errText.textContent = msg;
+        errBanner.classList.remove("hidden");
+      }
+      if (okBanner) okBanner.classList.add("hidden");
+      markInvalid(el);
+    }
+
+    function clearTrackerErr() {
+      if (errBanner && errText) {
+        errText.textContent = "";
+        errBanner.classList.add("hidden");
+      }
+      clearInvalidHighlights(trackedFields);
+    }
+
+    function syncTrackerChips() {
+      if (!symChips || !symInput) return;
+      const current = new Set(parseSymptomList(symInput.value).map((s) => s.toLowerCase()));
+      symChips.querySelectorAll(".symptom-chip").forEach((chip) => {
+        const sym = (chip.dataset.symptom || "").toLowerCase();
+        const active = current.has(sym);
+        chip.classList.toggle("selected", active);
+        chip.setAttribute("aria-pressed", active ? "true" : "false");
+        chip.textContent = (active ? "✓ " : "+ ") + chip.dataset.symptom;
+      });
+    }
+
+    if (noSymCheck && symGroup && symInput) {
+      noSymCheck.addEventListener("change", () => {
+        const checked = noSymCheck.checked;
+        symGroup.style.opacity = checked ? "0.5" : "1";
+        symInput.disabled = checked;
+        if (checked) {
+          clearTrackerErr();
+        }
+      });
+    }
+
+    if (symChips && symInput) {
+      symChips.addEventListener("click", (event) => {
+        if (noSymCheck && noSymCheck.checked) return;
+        const btn = event.target.closest(".symptom-chip");
+        if (!btn) return;
+        const sym = btn.dataset.symptom;
+        const items = parseSymptomList(symInput.value);
+        const idx = items.map((s) => s.toLowerCase()).indexOf(sym.toLowerCase());
+        if (idx >= 0) items.splice(idx, 1);
+        else items.push(sym);
+        symInput.value = items.join(", ");
+        clearTrackerErr();
+        syncTrackerChips();
+      });
+    }
+
+    trackedFields.forEach((field) => {
+      if (!field) return;
+      field.addEventListener("input", () => {
+        clearTrackerErr();
+        if (field === symInput) syncTrackerChips();
+      });
+    });
+
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => {
+        if (dietSelect) dietSelect.value = "";
+        if (waterInput) waterInput.value = "8";
+        if (mealsInput) mealsInput.value = "";
+        if (actLevelSelect) actLevelSelect.value = "";
+        if (actMinInput) actMinInput.value = "30";
+        if (sleepInput) sleepInput.value = "";
+        if (actTypeInput) actTypeInput.value = "";
+        if (noSymCheck) noSymCheck.checked = false;
+        if (symGroup) symGroup.style.opacity = "1";
+        if (symInput) {
+          symInput.disabled = false;
+          symInput.value = "";
+        }
+        clearTrackerErr();
+        syncTrackerChips();
+      });
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      clearTrackerErr();
+
+      const entryDate = dateInput ? dateInput.value.trim() : "";
+      if (!entryDate) {
+        showTrackerErr("Please enter a valid date (YYYY-MM-DD).", dateInput);
+        return;
+      }
+
+      const rawName = nameInput ? nameInput.value.replace(/\s+/g, " ").trim() : "";
+      if (rawName && (HTML_TAG_RE.test(rawName) || !NAME_RE.test(rawName))) {
+        showTrackerErr(
+          "Please enter a valid name (2-120 characters using letters, spaces, hyphens, or apostrophes).",
+          nameInput
+        );
+        return;
+      }
+
+      const dietQuality = dietSelect ? dietSelect.value : "";
+      if (!dietQuality) {
+        showTrackerErr("Please select a valid daily diet quality.", dietSelect);
+        return;
+      }
+
+      const rawWater = waterInput ? waterInput.value.trim() : "";
+      if (!INTEGER_RE.test(rawWater) || Number(rawWater) < 0 || Number(rawWater) > 30) {
+        showTrackerErr("Please enter a valid water glasses (0-30).", waterInput);
+        return;
+      }
+
+      const mealsSummary = mealsInput ? mealsInput.value.replace(/\s+/g, " ").trim() : "";
+      if (!mealsSummary) {
+        showTrackerErr("Please enter your daily food habits summary.", mealsInput);
+        return;
+      }
+      if (HTML_TAG_RE.test(mealsSummary) || !HAS_ALPHA_RE.test(mealsSummary)) {
+        showTrackerErr("Please describe your daily food habits using letters.", mealsInput);
+        return;
+      }
+
+      const activityLevel = actLevelSelect ? actLevelSelect.value : "";
+      if (!activityLevel) {
+        showTrackerErr("Please select a valid physical activity level.", actLevelSelect);
+        return;
+      }
+
+      const rawActMin = actMinInput ? actMinInput.value.trim() : "";
+      if (!INTEGER_RE.test(rawActMin) || Number(rawActMin) < 0 || Number(rawActMin) > 600) {
+        showTrackerErr("Please enter a valid activity minutes (0-600).", actMinInput);
+        return;
+      }
+
+      const rawSleep = sleepInput ? sleepInput.value.trim() : "";
+      let parsedSleep = null;
+      if (rawSleep !== "") {
+        parsedSleep = Number(rawSleep);
+        if (Number.isNaN(parsedSleep) || parsedSleep < 0 || parsedSleep > 24) {
+          showTrackerErr("Please enter valid sleep hours between 0 and 24.", sleepInput);
+          return;
+        }
+      }
+
+      const noSym = Boolean(noSymCheck && noSymCheck.checked);
+      const rawSym = symInput ? symInput.value.replace(/\s+/g, " ").trim() : "";
+      if (!noSym) {
+        if (!rawSym) {
+          showTrackerErr(EMPTY_ERROR, symInput);
+          return;
+        }
+        if (HTML_TAG_RE.test(rawSym) || !HAS_ALPHA_RE.test(rawSym)) {
+          showTrackerErr(
+            "Please enter valid symptom descriptions using letters (e.g., fever, cough).",
+            symInput
+          );
+          return;
+        }
+      }
+
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Feeding Model...";
+      }
+
+      try {
+        const response = await fetch("/api/tracker", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entry_date: entryDate,
+            patient_name: rawName || null,
+            diet_quality: dietQuality,
+            meals_summary: mealsSummary,
+            water_glasses: Number(rawWater),
+            activity_level: activityLevel,
+            activity_minutes: Number(rawActMin),
+            activity_type: actTypeInput ? actTypeInput.value.trim() : "",
+            sleep_hours: parsedSleep,
+            no_symptoms: noSym,
+            symptoms: noSym ? "" : rawSym,
+          }),
+        });
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          showTrackerErr(data.error || data.detail || UNAVAILABLE_ERROR, null);
+          return;
+        }
+
+        if (okBanner && okText) {
+          okText.textContent =
+            "Logged " +
+            data.entry_date +
+            ": Wellness Score " +
+            data.wellness_score +
+            "/100 | Model Prediction: " +
+            data.top_condition +
+            " (" +
+            data.top_confidence +
+            "%).";
+          okBanner.classList.remove("hidden");
+        }
+        setTimeout(() => window.location.reload(), 650);
+      } catch (_err) {
+        showTrackerErr(UNAVAILABLE_ERROR, null);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Log Day & Feed to Model";
+        }
+      }
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initSymptomForm();
     initResultsActions();
     initSavedList();
     initDatabaseTable();
+    initTrackerPage();
   });
 })();

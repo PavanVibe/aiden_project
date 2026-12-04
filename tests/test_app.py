@@ -234,6 +234,86 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         bad_del = await self.client.delete("/api/records/0")
         self.assertEqual(bad_del.status_code, 400)
 
+    async def test_daily_tracker_logs_feed_model_and_progress(self) -> None:
+        page = await self.client.get("/tracker")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Daily Food, Physical Activity &amp; Symptom Tracker", page.text)
+
+        bad = await self.client.post(
+            "/api/tracker",
+            json={
+                "entry_date": "2026-12-01",
+                "diet_quality": "Invalid",
+                "meals_summary": "Oatmeal",
+                "water_glasses": 8,
+                "activity_level": "Moderate",
+                "activity_minutes": 30,
+                "symptoms": "fever",
+            },
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        day1 = await self.client.post(
+            "/api/tracker",
+            json={
+                "entry_date": "2026-12-01",
+                "patient_name": "Alex Morgan",
+                "diet_quality": "High Sugar / Processed",
+                "meals_summary": "Pastries, soda, takeout burger",
+                "water_glasses": 3,
+                "activity_level": "Sedentary",
+                "activity_minutes": 10,
+                "sleep_hours": 5.5,
+                "no_symptoms": False,
+                "symptoms": "high fever, cough, fatigue",
+            },
+        )
+        self.assertEqual(day1.status_code, 201)
+        d1 = day1.json()
+        self.assertEqual(d1["top_condition"], "Bronchial Asthma")
+        self.assertLess(d1["wellness_score"], 60)
+
+        day2 = await self.client.post(
+            "/api/tracker",
+            json={
+                "entry_date": "2026-12-02",
+                "patient_name": "Alex Morgan",
+                "diet_quality": "High Fiber / Whole Foods",
+                "meals_summary": "Oatmeal, berries, salmon, steamed broccoli",
+                "water_glasses": 9,
+                "activity_level": "Moderate",
+                "activity_minutes": 45,
+                "activity_type": "Brisk walking",
+                "sleep_hours": 8.0,
+                "no_symptoms": True,
+                "symptoms": "",
+            },
+        )
+        self.assertEqual(day2.status_code, 201)
+        d2 = day2.json()
+        self.assertEqual(d2["top_condition"], "No Symptoms Reported")
+        self.assertGreater(d2["wellness_score"], 85)
+
+        tracker_data = await self.client.get("/api/tracker")
+        self.assertEqual(tracker_data.status_code, 200)
+        progress = tracker_data.json()["progress"]
+        self.assertEqual(progress["total_days"], 2)
+        self.assertEqual(progress["symptom_free_days"], 1)
+        self.assertEqual(progress["wellness_trend"], "Improving")
+
+        feed_resp = await self.client.post("/api/tracker/feed-all")
+        self.assertEqual(feed_resp.status_code, 200)
+        self.assertEqual(feed_resp.json()["evaluated_logs"], 2)
+
+        csv_resp = await self.client.get("/api/tracker/export.csv")
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn("meals_summary,water_glasses,activity_level", csv_resp.text)
+
+        del_resp = await self.client.delete(f"/api/tracker/{d1['id']}")
+        self.assertEqual(del_resp.status_code, 200)
+        after = await self.client.get("/api/tracker")
+        self.assertEqual(len(after.json()["items"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
