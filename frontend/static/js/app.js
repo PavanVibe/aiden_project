@@ -394,15 +394,18 @@
     });
   }
 
+  function escapeXml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   function renderTrackerCharts(series) {
     const wellnessEl = document.getElementById("wellness-chart-container");
     const activityEl = document.getElementById("activity-chart-container");
-    if (!wellnessEl || !activityEl) return;
-
-    if (!Array.isArray(series) || series.length === 0) {
-      const emptyMsg = '<p class="muted">Log at least 1 day to display progress charts.</p>';
-      wellnessEl.innerHTML = emptyMsg;
-      activityEl.innerHTML = emptyMsg;
+    if (!wellnessEl || !activityEl || !Array.isArray(series) || series.length === 0) {
       return;
     }
 
@@ -429,11 +432,11 @@
           '" cy="' +
           p.y.toFixed(1) +
           '" r="4.5" fill="#0d9488"><title>' +
-          p.item.entry_date +
+          escapeXml(p.item.entry_date) +
           ": Wellness " +
           p.item.wellness_score +
           "/100 (" +
-          p.item.top_condition +
+          escapeXml(p.item.top_condition) +
           ")</title></circle>"
       )
       .join("");
@@ -510,6 +513,22 @@
       })
       .join("");
 
+    const barLabels = series
+      .map((item, i) => {
+        if (!(n <= 6 || i === 0 || i === n - 1 || i % Math.ceil(n / 4) === 0)) return "";
+        const cx = padX + barSlot * i + barSlot / 2;
+        return (
+          '<text x="' +
+          cx.toFixed(1) +
+          '" y="' +
+          (h - 2) +
+          '" font-size="9" fill="#475569" text-anchor="middle">' +
+          escapeXml(item.entry_date.slice(5)) +
+          "</text>"
+        );
+      })
+      .join("");
+
     activityEl.innerHTML =
       '<svg class="chart-svg" viewBox="0 0 ' +
       w +
@@ -526,7 +545,7 @@
       (padY + plotH) +
       '" stroke="#cbd5e1" />' +
       bars +
-      labels +
+      barLabels +
       "</svg>";
   }
 
@@ -555,6 +574,8 @@
             throw new Error(data.error || data.detail || UNAVAILABLE_ERROR);
           }
           if (feedBanner && feedText) {
+            feedBanner.classList.remove("alert-error");
+            feedBanner.classList.add("alert-success");
             feedText.textContent =
               "Evaluated " + data.evaluated_logs + " daily log(s) with the ML model.";
             feedBanner.classList.remove("hidden");
@@ -562,6 +583,8 @@
           setTimeout(() => window.location.reload(), 600);
         } catch (err) {
           if (feedBanner && feedText) {
+            feedBanner.classList.remove("alert-success");
+            feedBanner.classList.add("alert-error");
             feedText.textContent = err.message || UNAVAILABLE_ERROR;
             feedBanner.classList.remove("hidden");
           }

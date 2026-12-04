@@ -28,7 +28,7 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
     async def test_home_page_renders_symptom_form(self) -> None:
         resp = await self.client.get("/")
         self.assertEqual(resp.status_code, 200)
-        self.assertIn("Enter Your Symptoms", resp.text)
+        self.assertIn("1. Describe Your Symptoms", resp.text)
         self.assertIn('id="symptom-form"', resp.text)
         self.assertIn('id="patient-name-input"', resp.text)
 

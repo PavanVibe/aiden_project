@@ -3,23 +3,19 @@
 {% block title %}HealthTrack AI — Saved Assessments{% endblock %}
 
 {% block content %}
-<div class="page-actions-top">
-  <a href="/" class="back-link">&larr; Back to Symptom Checker</a>
-</div>
+<section class="hero-card">
+  <div class="hero-badge">Patient History</div>
+  <h1>Saved Symptom Assessments</h1>
+  <p class="hero-subtitle">
+    Review your saved predictions, personal notes, and downloadable summaries before your appointment.
+  </p>
+</section>
 
 <section class="card">
-  <div class="summary-header">
-    <div>
-      <div class="hero-badge">Patient History</div>
-      <h1>Saved Symptom Assessments</h1>
-      <p class="muted">Review saved predictions and notes before speaking with your healthcare provider.</p>
-    </div>
-  </div>
-
   {% if not saved_records %}
   <div class="empty-state">
-    <p>You have not saved any symptom assessments yet.</p>
-    <a href="/" class="btn btn-primary">Start a Symptom Check</a>
+    <p>No saved symptom assessments yet.</p>
+    <a href="/" class="btn btn-primary">Check Symptoms</a>
   </div>
   {% else %}
   <div class="saved-list" id="saved-list">
@@ -28,12 +24,15 @@
       <div class="saved-item-header">
         <div>
           <h3>{{ item.raw_input }}</h3>
-          <small class="muted">Saved: {{ item.saved_at[:19].replace('T', ' ') }} UTC</small>
+          <small class="muted">
+            {% if item.patient_name and item.patient_name != 'Anonymous' %}{{ item.patient_name }} &middot; {% endif %}
+            Saved {{ item.saved_at[:19].replace('T', ' ') }} UTC
+          </small>
         </div>
         <div class="saved-item-actions">
           <a href="/results?id={{ item.prediction_id }}" class="btn btn-secondary btn-sm">View Details</a>
-          <a href="/api/export/{{ item.prediction_id }}" class="btn btn-secondary btn-sm">Download</a>
-          <button type="button" class="btn btn-danger btn-sm delete-saved-btn" data-saved-id="{{ item.saved_id }}">Delete</button>
+          <a href="/api/export/{{ item.prediction_id }}" class="btn btn-secondary btn-sm">Download (.txt)</a>
+          <button type="button" class="btn btn-danger btn-sm delete-saved-btn" data-saved-id="{{ item.saved_id }}">Remove</button>
         </div>
       </div>
 

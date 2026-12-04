@@ -5,18 +5,13 @@
 {% block content %}
 <section class="hero-card">
   <div class="hero-badge">AI-Assisted Pre-Visit Preparation</div>
-  <h1>Understand your symptoms before your doctor visit</h1>
+  <h1>Check your symptoms before visiting a doctor</h1>
   <p class="hero-subtitle">
-    Enter the symptoms you are experiencing below or select from common symptoms. Our Naive Bayes model estimates potential health conditions and confidence scores to help you prepare informed questions for your healthcare provider.
+    Enter your symptoms or choose from common symptoms below. Our Kaggle-trained Naive Bayes model ranks potential conditions with confidence scores across 41 clinical conditions.
   </p>
 </section>
 
 <section class="card form-card" aria-labelledby="symptom-form-heading">
-  <div class="card-header">
-    <h2 id="symptom-form-heading">Enter Your Symptoms</h2>
-    <p class="muted">Separate multiple symptoms with commas (for example: <code>fever, dry cough, fatigue</code>) or describe them naturally.</p>
-  </div>
-
   <div
     id="error-banner"
     class="alert alert-error {% if not error_message %}hidden{% endif %}"
@@ -28,6 +23,8 @@
   </div>
 
   <form id="symptom-form" action="/results" method="POST" novalidate>
+    <div class="form-section-title" id="symptom-form-heading">1. Describe Your Symptoms</div>
+
     <div class="form-group">
       <label for="symptoms-input" class="form-label">
         Symptoms <span class="required-mark">*</span>
@@ -38,16 +35,16 @@
         rows="3"
         maxlength="1000"
         class="form-control"
-        placeholder="e.g., fever, sore throat, headache, fatigue"
+        placeholder="Type symptoms separated by commas (e.g., high fever, cough, fatigue)"
         aria-describedby="symptoms-help"
       >{{ submitted_symptoms }}</textarea>
       <small id="symptoms-help" class="help-text">
-        Tip: Include at least one symptom. Click quick-add chips below to build your list faster.
+        Enter at least one symptom in plain language or select from the common symptoms below.
       </small>
     </div>
 
     <div class="form-group">
-      <span class="form-label">Common Symptoms (Click to add or remove)</span>
+      <span class="form-label">Quick-Add Common Symptoms</span>
       <div class="chip-grid" id="symptom-chips" role="group" aria-label="Quick select common symptoms">
         {% for sym in featured_symptoms %}
         <button
@@ -62,51 +59,11 @@
       </div>
     </div>
 
-    <div class="form-row form-row-3">
-      <div class="form-group">
-        <label for="patient-name-input" class="form-label">Your Name (Optional)</label>
-        <input
-          type="text"
-          id="patient-name-input"
-          name="patient_name"
-          class="form-control"
-          placeholder="e.g., Alex Morgan"
-          value="{{ submitted_name }}"
-          maxlength="120"
-        />
-      </div>
-
-      <div class="form-group">
-        <label for="patient-age-input" class="form-label">Age (Optional)</label>
-        <input
-          type="number"
-          id="patient-age-input"
-          name="patient_age"
-          class="form-control"
-          placeholder="e.g., 32"
-          min="0"
-          max="120"
-          value="{{ submitted_age }}"
-        />
-      </div>
-
-      <div class="form-group">
-        <label for="patient-email-input" class="form-label">Email (Optional)</label>
-        <input
-          type="email"
-          id="patient-email-input"
-          name="patient_email"
-          class="form-control"
-          placeholder="e.g., alex@example.com"
-          value="{{ submitted_email }}"
-          maxlength="160"
-        />
-      </div>
-    </div>
+    <div class="form-section-title">2. Context &amp; Patient Details (Optional)</div>
 
     <div class="form-row">
       <div class="form-group">
-        <label for="duration-select" class="form-label">How long have you had these symptoms? (Optional)</label>
+        <label for="duration-select" class="form-label">Duration</label>
         <select id="duration-select" name="duration" class="form-control">
           <option value="">Select duration...</option>
           <option value="Less than 24 hours" {% if selected_duration == 'Less than 24 hours' %}selected{% endif %}>Less than 24 hours</option>
@@ -117,7 +74,7 @@
       </div>
 
       <div class="form-group">
-        <label for="severity-select" class="form-label">Overall Severity (Optional)</label>
+        <label for="severity-select" class="form-label">Severity</label>
         <select id="severity-select" name="severity" class="form-control">
           <option value="">Select severity...</option>
           <option value="Mild" {% if selected_severity == 'Mild' %}selected{% endif %}>Mild</option>
@@ -127,29 +84,56 @@
       </div>
     </div>
 
+    <div class="form-row form-row-3">
+      <div class="form-group">
+        <label for="patient-name-input" class="form-label">Full Name</label>
+        <input
+          type="text"
+          id="patient-name-input"
+          name="patient_name"
+          class="form-control"
+          placeholder="Alex Morgan"
+          value="{{ submitted_name }}"
+          maxlength="120"
+        />
+      </div>
+
+      <div class="form-group">
+        <label for="patient-age-input" class="form-label">Age</label>
+        <input
+          type="number"
+          id="patient-age-input"
+          name="patient_age"
+          class="form-control"
+          placeholder="0–120"
+          min="0"
+          max="120"
+          value="{{ submitted_age }}"
+        />
+      </div>
+
+      <div class="form-group">
+        <label for="patient-email-input" class="form-label">Email</label>
+        <input
+          type="email"
+          id="patient-email-input"
+          name="patient_email"
+          class="form-control"
+          placeholder="alex@example.com"
+          value="{{ submitted_email }}"
+          maxlength="160"
+        />
+      </div>
+    </div>
+
     <div class="form-actions">
       <button type="submit" id="submit-btn" class="btn btn-primary">
         Analyze Symptoms
       </button>
       <button type="button" id="clear-btn" class="btn btn-secondary">
-        Clear
+        Clear Form
       </button>
     </div>
   </form>
-</section>
-
-<section class="info-grid" aria-label="How HealthTrack AI works">
-  <article class="info-card">
-    <h3>1. Describe Symptoms</h3>
-    <p>Enter symptoms in plain language or select common symptoms. Synonym matching normalizes phrases like "high temperature" to "fever".</p>
-  </article>
-  <article class="info-card">
-    <h3>2. ML Condition Scoring</h3>
-    <p>Our Multinomial Naive Bayes model evaluates your symptoms against 14 primary-care conditions and ranks top matches by confidence.</p>
-  </article>
-  <article class="info-card">
-    <h3>3. Save for Your Visit</h3>
-    <p>Review top candidate conditions, save your results with personal notes, or download a summary to share with your clinician.</p>
-  </article>
 </section>
 {% endblock %}

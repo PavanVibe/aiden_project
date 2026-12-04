@@ -1,34 +1,40 @@
 {% extends "base.html" %}
 
-{% block title %}HealthTrack AI — User &amp; Symptom Database Table{% endblock %}
+{% block title %}HealthTrack AI — User &amp; Symptom Database{% endblock %}
 
 {% block content %}
-<div class="page-actions-top">
-  <a href="/" class="back-link">&larr; Back to Symptom Checker</a>
-  <span class="assessment-id">SQLite Table: <code>user_symptom_records</code></span>
-</div>
+<section class="hero-card">
+  <div class="hero-badge">SQLite Table &middot; user_symptom_records</div>
+  <h1>User Data &amp; Symptom Records</h1>
+  <p class="hero-subtitle">
+    Search, review, export, or manage all submitted patient profiles, reported symptoms, and model predictions.
+  </p>
+</section>
 
 <section class="card">
   <div class="summary-header">
-    <div>
-      <div class="hero-badge">SQLite Database Table</div>
-      <h1>User Data &amp; Symptom Records</h1>
-      <p class="muted">
-        All patient submissions, extracted symptoms, context, and top predictions stored in <code>user_symptom_records</code>.
-      </p>
+    <div class="db-stats-strip">
+      <span>Showing <strong>{{ records | length }}</strong> record(s)</span>
+      <span>&middot;</span>
+      <span>Total stored: <strong id="db-total-count">{{ total_records }}</strong></span>
+      <span>&middot;</span>
+      <span>Saved: <strong>{{ saved_count }}</strong></span>
     </div>
     <div class="summary-cta-group">
-      <a href="/api/records/export.csv" class="btn btn-secondary">Export CSV</a>
-      <a href="/" class="btn btn-primary">+ New Assessment</a>
+      {% if total_records > 0 %}
+      <a href="/api/records/export.csv" class="btn btn-secondary btn-sm">Export CSV</a>
+      {% endif %}
+      <a href="/" class="btn btn-primary btn-sm">+ New Symptom Check</a>
     </div>
   </div>
 
+  {% if total_records > 0 %}
   <form class="db-filter-bar" method="GET" action="/database">
     <input
       type="search"
       name="q"
       class="form-control db-search-input"
-      placeholder="Search by patient name, email, symptom, condition, or note..."
+      placeholder="Search by name, email, symptom, condition, or note"
       value="{{ search_query }}"
       aria-label="Search database records"
     />
@@ -41,16 +47,16 @@
     <a href="/database" class="btn btn-secondary">Reset</a>
     {% endif %}
   </form>
-
-  <div class="db-stats-strip">
-    <span>Showing <strong>{{ records | length }}</strong> record(s)</span>
-    <span>Total stored: <strong id="db-total-count">{{ total_records }}</strong> &middot; Saved: <strong>{{ saved_count }}</strong></span>
-  </div>
+  {% endif %}
 
   {% if not records %}
   <div class="empty-state">
-    <p>No user symptom records found in the database table.</p>
+    <p>{% if search_query or saved_only %}No records match your current filter.{% else %}No symptom records stored yet.{% endif %}</p>
+    {% if search_query or saved_only %}
+    <a href="/database" class="btn btn-secondary">Clear Filter</a>
+    {% else %}
     <a href="/" class="btn btn-primary">Submit First Symptom Check</a>
+    {% endif %}
   </div>
   {% else %}
   <div class="table-responsive">
@@ -59,11 +65,11 @@
         <tr>
           <th>ID</th>
           <th>Timestamp (UTC)</th>
-          <th>Patient / User</th>
-          <th>Reported Symptoms</th>
+          <th>Patient</th>
+          <th>Symptoms</th>
           <th>Context</th>
           <th>Top Prediction</th>
-          <th>Saved</th>
+          <th>Status</th>
           <th>Actions</th>
         </tr>
       </thead>
@@ -75,7 +81,7 @@
           <td>
             <div class="cell-primary">{{ row.patient_name }}</div>
             {% if row.patient_age is not none %}
-            <div class="cell-sub">Age: {{ row.patient_age }}</div>
+            <div class="cell-sub">Age {{ row.patient_age }}</div>
             {% endif %}
             {% if row.patient_email %}
             <div class="cell-sub">{{ row.patient_email }}</div>

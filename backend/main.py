@@ -63,18 +63,26 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
     def _svc() -> SymptomService:
         return app.state.symptom_service
 
+    def _nav_context(svc: SymptomService) -> dict:
+        stats = svc.get_database_stats()
+        return {
+            "saved_count": stats["saved_records"],
+            "total_records": stats["total_records"],
+            "daily_logs_count": stats["daily_logs"],
+            "disclaimer": MEDICAL_DISCLAIMER,
+        }
+
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:
         svc = _svc()
         symptoms_info = svc.get_available_symptoms()
-        stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="index.html",
             context={
+                **_nav_context(svc),
                 "featured_symptoms": symptoms_info["featured"],
                 "vocabulary": symptoms_info["vocabulary"],
-                "disclaimer": MEDICAL_DISCLAIMER,
                 "error_message": None,
                 "submitted_symptoms": "",
                 "submitted_name": "",
@@ -82,8 +90,6 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                 "submitted_email": "",
                 "selected_duration": "",
                 "selected_severity": "",
-                "saved_count": stats["saved_records"],
-                "total_records": stats["total_records"],
             },
         )
 
@@ -97,15 +103,13 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
         if record is None:
             return RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
 
-        stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="results.html",
             context={
+                **_nav_context(svc),
                 "result": record,
                 "is_saved": bool(record.get("is_saved")),
-                "saved_count": stats["saved_records"],
-                "total_records": stats["total_records"],
             },
         )
 
@@ -121,7 +125,16 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
     ) -> HTMLResponse:
         svc = _svc()
         symptoms_info = svc.get_available_symptoms()
-        stats = svc.get_database_stats()
+        form_state = {
+            "featured_symptoms": symptoms_info["featured"],
+            "vocabulary": symptoms_info["vocabulary"],
+            "submitted_symptoms": symptoms,
+            "submitted_name": patient_name,
+            "submitted_age": patient_age,
+            "submitted_email": patient_email,
+            "selected_duration": duration,
+            "selected_severity": severity,
+        }
         try:
             record = svc.predict_conditions(
                 symptoms=symptoms,
@@ -136,51 +149,23 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                 request=request,
                 name="index.html",
                 status_code=status.HTTP_400_BAD_REQUEST,
-                context={
-                    "featured_symptoms": symptoms_info["featured"],
-                    "vocabulary": symptoms_info["vocabulary"],
-                    "disclaimer": MEDICAL_DISCLAIMER,
-                    "error_message": str(exc),
-                    "submitted_symptoms": symptoms,
-                    "submitted_name": patient_name,
-                    "submitted_age": patient_age,
-                    "submitted_email": patient_email,
-                    "selected_duration": duration,
-                    "selected_severity": severity,
-                    "saved_count": stats["saved_records"],
-                    "total_records": stats["total_records"],
-                },
+                context={**_nav_context(svc), **form_state, "error_message": str(exc)},
             )
         except PredictionUnavailableError:
             return templates.TemplateResponse(
                 request=request,
                 name="index.html",
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                context={
-                    "featured_symptoms": symptoms_info["featured"],
-                    "vocabulary": symptoms_info["vocabulary"],
-                    "disclaimer": MEDICAL_DISCLAIMER,
-                    "error_message": PREDICTION_ERROR,
-                    "submitted_symptoms": symptoms,
-                    "submitted_name": patient_name,
-                    "submitted_age": patient_age,
-                    "submitted_email": patient_email,
-                    "selected_duration": duration,
-                    "selected_severity": severity,
-                    "saved_count": stats["saved_records"],
-                    "total_records": stats["total_records"],
-                },
+                context={**_nav_context(svc), **form_state, "error_message": PREDICTION_ERROR},
             )
 
-        updated_stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="results.html",
             context={
+                **_nav_context(svc),
                 "result": record,
                 "is_saved": bool(record.get("is_saved")),
-                "saved_count": updated_stats["saved_records"],
-                "total_records": updated_stats["total_records"],
             },
         )
 
@@ -188,15 +173,12 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
     async def saved_page(request: Request) -> HTMLResponse:
         svc = _svc()
         records = svc.list_saved_results()
-        stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="saved.html",
             context={
+                **_nav_context(svc),
                 "saved_records": records,
-                "saved_count": stats["saved_records"],
-                "total_records": stats["total_records"],
-                "disclaimer": MEDICAL_DISCLAIMER,
             },
         )
 
@@ -209,17 +191,14 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
         svc = _svc()
         safe_q = q.strip()[:120]
         records = svc.list_all_records(search=safe_q, saved_only=saved_only)
-        stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="database.html",
             context={
+                **_nav_context(svc),
                 "records": records,
                 "search_query": safe_q,
                 "saved_only": saved_only,
-                "saved_count": stats["saved_records"],
-                "total_records": stats["total_records"],
-                "disclaimer": MEDICAL_DISCLAIMER,
             },
         )
 
@@ -228,13 +207,13 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
         svc = _svc()
         safe_name = patient_name.strip()[:120]
         symptoms_info = svc.get_available_symptoms()
-        stats = svc.get_database_stats()
         logs = svc.list_daily_logs(patient_name=safe_name)
         progress = svc.get_tracker_progress(patient_name=safe_name)
         return templates.TemplateResponse(
             request=request,
             name="tracker.html",
             context={
+                **_nav_context(svc),
                 "featured_symptoms": symptoms_info["featured"],
                 "diet_qualities": VALID_DIET_QUALITIES,
                 "activity_levels": VALID_ACTIVITY_LEVELS,
@@ -242,10 +221,6 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                 "logs": logs,
                 "progress": progress,
                 "filter_name": safe_name,
-                "saved_count": stats["saved_records"],
-                "total_records": stats["total_records"],
-                "daily_logs_count": stats["daily_logs"],
-                "disclaimer": MEDICAL_DISCLAIMER,
             },
         )
 

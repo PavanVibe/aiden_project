@@ -40,7 +40,7 @@ body {
 
 .container {
   width: 100%;
-  max-width: 920px;
+  max-width: 980px;
   margin: 0 auto;
   padding: 0 1.25rem;
 }
@@ -60,6 +60,7 @@ body {
   padding-top: 0.85rem;
   padding-bottom: 0.85rem;
   gap: 1rem;
+  flex-wrap: wrap;
 }
 
 .brand {
@@ -101,7 +102,8 @@ body {
 .site-nav {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.45rem;
+  flex-wrap: wrap;
 }
 
 .nav-link {
@@ -395,29 +397,19 @@ h2 {
   padding: 0.4rem 0.8rem;
 }
 
-.info-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1rem;
-}
-
-.info-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 1.15rem;
-}
-
-.info-card h3 {
-  margin: 0 0 0.4rem 0;
-  font-size: 1rem;
+.form-section-title {
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
   color: var(--primary-dark);
+  font-weight: 700;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.4rem;
+  margin: 1.35rem 0 0.95rem 0;
 }
 
-.info-card p {
-  margin: 0;
-  font-size: 0.9rem;
-  color: var(--text-muted);
+.form-section-title:first-child {
+  margin-top: 0;
 }
 
 .page-actions-top {
@@ -863,10 +855,47 @@ h2 {
   background: var(--surface-muted);
 }
 
+.chart-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+  flex-wrap: wrap;
+}
+
 .chart-panel h3 {
-  margin: 0 0 0.6rem 0;
+  margin: 0;
   font-size: 0.94rem;
   color: var(--text);
+}
+
+.chart-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+}
+
+.legend-teal {
+  background: var(--primary);
+}
+
+.legend-mint {
+  background: #99f6e4;
+  border: 1px solid var(--primary);
+}
+
+.legend-red {
+  background: var(--danger);
 }
 
 .chart-container {
@@ -891,17 +920,6 @@ h2 {
   flex-wrap: wrap;
 }
 
-.tracker-section-divider {
-  font-size: 0.82rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--primary-dark);
-  font-weight: 700;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 0.35rem;
-  margin: 1.25rem 0 0.9rem 0;
-}
-
 .tracker-chips-wrap {
   margin-top: 0.55rem;
 }
@@ -921,7 +939,6 @@ h2 {
 @media (max-width: 720px) {
   .form-row,
   .form-row-3,
-  .info-grid,
   .progress-kpi-grid,
   .charts-grid {
     grid-template-columns: 1fr;

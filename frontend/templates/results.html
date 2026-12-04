@@ -3,30 +3,29 @@
 {% block title %}HealthTrack AI — Prediction Results{% endblock %}
 
 {% block content %}
-<div class="page-actions-top">
+<div class="page-actions-top no-print">
   <a href="/" class="back-link">&larr; Check New Symptoms</a>
-  <span class="assessment-id">Assessment ID: <code>{{ result.prediction_id }}</code></span>
+  <div class="summary-cta-group">
+    <a href="/api/export/{{ result.prediction_id }}" class="btn btn-secondary btn-sm">Download Report (.txt)</a>
+    <button type="button" id="print-report-btn" class="btn btn-secondary btn-sm">Print Summary</button>
+  </div>
 </div>
 
 <section class="card summary-card" aria-labelledby="results-heading">
   <div class="summary-header">
     <div>
-      <div class="hero-badge">AI Assessment Complete</div>
+      <div class="hero-badge">Assessment Complete &middot; ID {{ result.prediction_id }}</div>
       <h1 id="results-heading">Potential Health Conditions</h1>
       <p class="muted">
-        Based on your input, here are the top {{ result.predictions | length }} potential conditions ranked by model confidence score.
+        Top {{ result.predictions | length }} candidate conditions ranked by model confidence score.
       </p>
-    </div>
-    <div class="summary-cta-group no-print">
-      <a href="/api/export/{{ result.prediction_id }}" class="btn btn-secondary">Download Report (.txt)</a>
-      <button type="button" id="print-report-btn" class="btn btn-secondary">Print Summary</button>
     </div>
   </div>
 
   <div class="patient-context">
     {% if result.patient_name and result.patient_name != 'Anonymous' or result.patient_age is not none or result.patient_email %}
     <div class="context-item">
-      <span class="context-label">Patient Information</span>
+      <span class="context-label">Patient</span>
       <span class="context-value">
         <strong>{{ result.patient_name }}</strong>
         {% if result.patient_age is not none %} &middot; Age {{ result.patient_age }}{% endif %}
@@ -35,11 +34,11 @@
     </div>
     {% endif %}
     <div class="context-item">
-      <span class="context-label">Entered Symptoms</span>
+      <span class="context-label">Reported Symptoms</span>
       <span class="context-value">{{ result.raw_input }}</span>
     </div>
     <div class="context-item">
-      <span class="context-label">Recognized Terms</span>
+      <span class="context-label">Matched Model Terms</span>
       <div class="pill-list">
         {% for sym in result.matched_symptoms %}
         <span class="pill pill-teal">{{ sym }}</span>
@@ -48,7 +47,7 @@
     </div>
     {% if result.duration or result.severity %}
     <div class="context-item">
-      <span class="context-label">Additional Context</span>
+      <span class="context-label">Context</span>
       <span class="context-value">
         {% if result.duration %}Duration: <strong>{{ result.duration }}</strong>{% endif %}
         {% if result.duration and result.severity %} &middot; {% endif %}
@@ -67,7 +66,7 @@
         <span class="rank-badge">#{{ loop.index }}</span>
         <div>
           <h2 class="condition-name">{{ pred.condition }}</h2>
-          <span class="category-tag">{{ pred.category }} &middot; {{ pred.urgency }}</span>
+          <span class="category-tag">{{ pred.urgency }}</span>
         </div>
       </div>
       <div class="confidence-readout" aria-label="Confidence score {{ pred.confidence_percent }} percent">
@@ -103,7 +102,7 @@
 
 <section class="card save-card no-print" aria-labelledby="save-heading">
   <h2 id="save-heading">Save Results for Your Healthcare Visit</h2>
-  <p class="muted">Save this assessment to your history with optional notes about triggers, medications tried, or questions for your doctor.</p>
+  <p class="muted">Save this assessment with optional notes about triggers, medications tried, or questions for your clinician.</p>
 
   <div id="save-error-feedback" class="alert alert-error hidden" role="alert">
     <span class="alert-icon" aria-hidden="true">!</span>
@@ -123,8 +122,8 @@
       rows="2"
       maxlength="1000"
       class="form-control"
-      placeholder="e.g., Fever started last night; took acetaminophen at 8 AM."
-    ></textarea>
+      placeholder="Add triggers, medications tried, or questions for your doctor"
+    >{{ result.patient_note or '' }}</textarea>
   </div>
 
   <div class="form-actions">
