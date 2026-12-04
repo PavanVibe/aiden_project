@@ -237,3 +237,36 @@ Run the full unit and integration suite:
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+---
+
+## Key Decisions & Trade-offs
+
+1. **Pure-NumPy Multinomial Naive Bayes with IDF & Temperature Calibration (`ml/model.py`):**
+   - *Decision:* Implemented `SymptomNaiveBayesClassifier` in pure `numpy` rather than pulling in heavy ML frameworks, using smooth IDF symptom weighting, Laplace smoothing (`alpha = 1.0`), and temperature-scaled softmax (`temperature = 2.6`).
+   - *Trade-off:* Assumes conditional independence between symptoms given a condition, but provides fast inference, zero binary `pickle` security risks (weights are serialized as inspectable JSON in `ml/artifacts/model.json`), and calibrated top-3+ confidence scores without distorting Top-1/Top-3 rankings.
+2. **Deduplicated Held-Out Evaluation (`ml/train.py`):**
+   - *Decision:* The Kaggle dataset (`4,920` rows) expands from `304` unique `(condition, symptom_set)` profiles. Validation is run on a deduplicated stratified 75/25 split (`230` train / `74` test profiles) before refitting the production artifact on all `4,920` rows.
+   - *Trade-off:* Avoids artificially inflated accuracy caused by identical rows appearing in both train and test splits.
+3. **Hybrid SSR + Progressive JSON Architecture (`backend/main.py`, `frontend/`):**
+   - *Decision:* FastAPI + Jinja2 templates work both with plain HTML `POST /results` and via client-side `authFetch` calls to `/api/*`, with dynamic `import()` code splitting (`tracker.js`, `lazy_lists.js`) and `IntersectionObserver` pagination.
+   - *Trade-off:* Slightly more template/JS coordination than a pure SPA, in exchange for zero frontend build step and instant server rendering.
+4. **Dual-Layer Validation & Authentication (`backend/validators.py`, `backend/auth.py`, `backend/rate_limiter.py`):**
+   - *Decision:* Paired client-side Zod schemas (`frontend/static/js/auth.js`) and form guards (`app.js`) with server-side Pydantic + `validators.py` gates, `bcrypt` password hashing, HS256 JWT access/refresh tokens (`PyJWT`), SQLite token revocation, and an in-memory sliding-window rate limiter (`5 req / 60s`).
+   - *Trade-off:* In-memory rate limiting resets on server restart and is single-process; for multi-instance horizontal scaling, it would be backed by Redis.
+5. **SQLite Relational Storage (`backend/database.py`):**
+   - *Decision:* Stored symptom submissions (`user_symptom_records`), daily lifestyle logs (`daily_health_logs`), user accounts (`users`), and revoked JTIs (`revoked_tokens`) in SQLite with explicit connection closing and `PRAGMA table_info` migrations.
+   - *Trade-off:* Zero external database setup for local/prototype deployment while preserving clean SQL queries and CSV/text exports.
+
+---
+
+## AI Usage
+
+- **AI Tool Used:** Google Antigravity (AI coding assistant).
+- **Parts Touched:** Assisted with initial repository scaffolding, FastAPI route handlers and Pydantic schemas, SQLite repository queries, the NumPy Naive Bayes classifier and evaluation script, responsive Jinja2/CSS/JS UI templates, Zod/bcrypt/JWT/rate-limiter integration, and the `unittest` / `httpx` test suite.
+- **Verified & Changed Afterwards:**
+  - Inspected raw model outputs and adjusted softmax calibration `temperature` from `1.35` to `2.6` so top-3+ differential conditions display non-zero, readable confidence percentages.
+  - Identified duplicate-row leakage in the Kaggle `4,920`-row dataset (`304` unique profiles) and added `deduplicate_samples` in `ml/train.py` so held-out metrics reflect unseen symptom profiles (`98.7%` Top-1, `100.0%` Top-3).
+  - Caught and fixed Windows SQLite file-lock errors (`PermissionError` during temp cleanup) by explicitly closing connections via a `@contextmanager` in `backend/database.py`.
+  - Caught that unauthenticated `POST /api/saved` requests with empty JSON failed Pydantic body validation (`400`) before route auth ran (`401`), and moved JWT verification into `api_jwt_auth_middleware` in `backend/main.py`.
+  - Verified all 29 unit/integration tests (`python -m unittest discover -s tests -v`), `node --check` across all JS modules, `zod` ESM execution in Node, and live HTTP responses against `http://127.0.0.1:8000`.
