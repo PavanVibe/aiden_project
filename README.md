@@ -117,6 +117,15 @@ Open **http://127.0.0.1:8000** in your browser.
 
 ---
 
+## How to Use the App
+
+1. **Check Symptoms (`/`):** Type symptoms into the form (or click quick-add symptom chips), optionally add context (`duration`, `severity`) and patient details, and click **Analyze Symptoms**. Submitting an empty form displays `Please enter at least one symptom`.
+2. **Review & Save Results (`/results`):** View the top 5 predicted health conditions with confidence scores, matching symptoms, descriptions, and pre-visit guidance. Add optional doctor-visit notes and click **Save Results**, **Download Report (.txt)**, or **Print Summary**.
+3. **Track Daily Habits (`/tracker`):** Record daily food habits, physical activity, sleep, and symptoms to feed each day to the model and monitor wellness trends on the progress charts.
+4. **Manage History & Accounts (`/saved`, `/database`, `/login`):** Review saved assessments, search or export all SQLite records, or sign in via the rate-limited `/login` page.
+
+---
+
 ## Pages & API Endpoints
 
 | Route | Purpose |
