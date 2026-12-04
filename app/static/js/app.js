@@ -1,8 +1,8 @@
 /**
- * HealthTrack AI client-side interactivity:
+ * HealthTrack AI client-side interactivity and input validation gates:
  * - Symptom chip picker synchronized with free-text input
- * - Client-side empty-symptom validation + API prediction submission
- * - Save results and delete saved assessments
+ * - Client-side validation gates for symptoms, patient name, age, email, and notes
+ * - API prediction submission, save results, and database table row management
  */
 
 (function () {
@@ -10,12 +10,30 @@
 
   const EMPTY_ERROR = "Please enter at least one symptom";
   const UNAVAILABLE_ERROR = "Unable to predict conditions at this time";
+  const HTML_TAG_RE = /<[^>]+>/;
+  const HAS_ALPHA_RE = /[A-Za-z]/;
+  const NAME_RE = /^[A-Za-z][A-Za-z\s'.-]{1,119}$/;
+  const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+  const INTEGER_RE = /^-?\d+$/;
 
   function parseSymptomList(text) {
     return text
       .split(/[,\n;]+/)
       .map((item) => item.trim())
       .filter(Boolean);
+  }
+
+  function clearInvalidHighlights(elements) {
+    elements.forEach((el) => {
+      if (el) el.classList.remove("input-invalid");
+    });
+  }
+
+  function markInvalid(el) {
+    if (el) {
+      el.classList.add("input-invalid");
+      el.focus();
+    }
   }
 
   function showError(message) {
@@ -34,6 +52,61 @@
     banner.classList.add("hidden");
   }
 
+  function validateFormInputs({ input, nameInput, ageInput, emailInput }) {
+    const rawSymptoms = input.value.replace(/\s+/g, " ").trim();
+    if (!rawSymptoms) {
+      return { field: input, message: EMPTY_ERROR };
+    }
+    if (HTML_TAG_RE.test(rawSymptoms)) {
+      return { field: input, message: "Symptoms input cannot contain HTML tags." };
+    }
+    if (rawSymptoms.length > 1000) {
+      return { field: input, message: "Symptoms description must be 1000 characters or fewer." };
+    }
+    if (!HAS_ALPHA_RE.test(rawSymptoms)) {
+      return {
+        field: input,
+        message: "Please enter valid symptom descriptions using letters (e.g., fever, cough).",
+      };
+    }
+
+    const rawName = nameInput ? nameInput.value.replace(/\s+/g, " ").trim() : "";
+    if (rawName && (HTML_TAG_RE.test(rawName) || !NAME_RE.test(rawName))) {
+      return {
+        field: nameInput,
+        message:
+          "Please enter a valid name (2-120 characters using letters, spaces, hyphens, or apostrophes).",
+      };
+    }
+
+    const rawAge = ageInput ? ageInput.value.trim() : "";
+    let parsedAge = null;
+    if (rawAge !== "") {
+      if (!INTEGER_RE.test(rawAge)) {
+        return { field: ageInput, message: "Please enter a valid age between 0 and 120." };
+      }
+      parsedAge = Number(rawAge);
+      if (parsedAge < 0 || parsedAge > 120) {
+        return { field: ageInput, message: "Please enter a valid age between 0 and 120." };
+      }
+    }
+
+    const rawEmail = emailInput ? emailInput.value.trim() : "";
+    if (rawEmail && (rawEmail.length > 160 || !EMAIL_RE.test(rawEmail))) {
+      return { field: emailInput, message: "Please enter a valid email address." };
+    }
+
+    return {
+      valid: true,
+      payload: {
+        symptoms: rawSymptoms,
+        patient_name: rawName || null,
+        patient_age: parsedAge,
+        patient_email: rawEmail || null,
+      },
+    };
+  }
+
   function initSymptomForm() {
     const form = document.getElementById("symptom-form");
     const input = document.getElementById("symptoms-input");
@@ -47,6 +120,8 @@
     const emailInput = document.getElementById("patient-email-input");
 
     if (!form || !input) return;
+
+    const trackedFields = [input, nameInput, ageInput, emailInput, durationSelect, severitySelect];
 
     function syncChipsFromInput() {
       if (!chipsContainer) return;
@@ -80,15 +155,20 @@
         }
         input.value = items.join(", ");
         clearError();
+        clearInvalidHighlights([input]);
         syncChipsFromInput();
       });
     }
 
-    input.addEventListener("input", () => {
-      if (input.value.trim()) {
+    trackedFields.forEach((field) => {
+      if (!field) return;
+      field.addEventListener("input", () => {
+        field.classList.remove("input-invalid");
         clearError();
-      }
-      syncChipsFromInput();
+        if (field === input) {
+          syncChipsFromInput();
+        }
+      });
     });
 
     if (clearBtn) {
@@ -100,6 +180,7 @@
         if (durationSelect) durationSelect.value = "";
         if (severitySelect) severitySelect.value = "";
         clearError();
+        clearInvalidHighlights(trackedFields);
         syncChipsFromInput();
         input.focus();
       });
@@ -108,11 +189,12 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       clearError();
+      clearInvalidHighlights(trackedFields);
 
-      const rawSymptoms = input.value.trim();
-      if (!rawSymptoms) {
-        showError(EMPTY_ERROR);
-        input.focus();
+      const check = validateFormInputs({ input, nameInput, ageInput, emailInput });
+      if (!check.valid) {
+        showError(check.message);
+        markInvalid(check.field);
         return;
       }
 
@@ -122,16 +204,11 @@
       }
 
       try {
-        const rawAge = ageInput ? ageInput.value.trim() : "";
-        const parsedAge = rawAge !== "" ? Number(rawAge) : null;
         const response = await fetch("/api/predict", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            symptoms: rawSymptoms,
-            patient_name: nameInput ? nameInput.value.trim() || null : null,
-            patient_age: Number.isInteger(parsedAge) && parsedAge >= 0 && parsedAge <= 120 ? parsedAge : null,
-            patient_email: emailInput ? emailInput.value.trim() || null : null,
+            ...check.payload,
             duration: durationSelect ? durationSelect.value || null : null,
             severity: severitySelect ? severitySelect.value || null : null,
           }),
@@ -168,6 +245,8 @@
     const noteInput = document.getElementById("patient-note-input");
     const feedback = document.getElementById("save-feedback");
     const feedbackText = document.getElementById("save-feedback-text");
+    const saveError = document.getElementById("save-error-feedback");
+    const saveErrorText = document.getElementById("save-error-text");
     const printBtn = document.getElementById("print-report-btn");
     const navCount = document.getElementById("nav-saved-count");
 
@@ -177,9 +256,41 @@
 
     if (!saveBtn) return;
 
+    function showSaveError(message) {
+      if (saveError && saveErrorText) {
+        saveErrorText.textContent = message;
+        saveError.classList.remove("hidden");
+      }
+    }
+
+    function clearSaveError() {
+      if (saveError && saveErrorText) {
+        saveErrorText.textContent = "";
+        saveError.classList.add("hidden");
+      }
+      if (noteInput) noteInput.classList.remove("input-invalid");
+    }
+
+    if (noteInput) {
+      noteInput.addEventListener("input", clearSaveError);
+    }
+
     saveBtn.addEventListener("click", async () => {
+      clearSaveError();
       const predictionId = saveBtn.dataset.predictionId;
       if (!predictionId) return;
+
+      const noteValue = noteInput ? noteInput.value.trim() : "";
+      if (HTML_TAG_RE.test(noteValue)) {
+        showSaveError("Patient notes cannot contain HTML tags.");
+        markInvalid(noteInput);
+        return;
+      }
+      if (noteValue.length > 1000) {
+        showSaveError("Patient notes must be 1000 characters or fewer.");
+        markInvalid(noteInput);
+        return;
+      }
 
       saveBtn.disabled = true;
       const originalText = saveBtn.textContent;
@@ -191,12 +302,13 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             prediction_id: predictionId,
-            patient_note: noteInput ? noteInput.value : "",
+            patient_note: noteValue,
           }),
         });
 
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error("Save failed");
+          throw new Error(data.error || data.detail || "Could not save results right now.");
         }
 
         if (feedback && feedbackText) {
@@ -212,9 +324,9 @@
         }
 
         saveBtn.textContent = "Update Saved Results";
-      } catch (_err) {
+      } catch (err) {
         saveBtn.textContent = originalText;
-        alert("Could not save results right now. Please try again.");
+        showSaveError(err.message || "Could not save results right now. Please try again.");
       } finally {
         saveBtn.disabled = false;
       }

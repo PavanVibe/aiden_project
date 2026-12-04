@@ -12,12 +12,24 @@ from pathlib import Path
 from typing import Any, Optional, Union
 
 from app.database import DEFAULT_DB_PATH, SymptomDatabase
+from app.validators import (
+    EMPTY_SYMPTOM_ERROR,
+    EmptySymptomError,
+    InputValidationError,
+    is_valid_prediction_id,
+    validate_duration,
+    validate_patient_age,
+    validate_patient_email,
+    validate_patient_name,
+    validate_patient_note,
+    validate_severity,
+    validate_symptoms,
+)
 from ml.model import PredictionUnavailableError, SymptomNaiveBayesClassifier
 from ml.train import DEFAULT_DATASET_PATH, DEFAULT_EVAL_PATH, DEFAULT_MODEL_PATH
 
 logger = logging.getLogger(__name__)
 
-EMPTY_SYMPTOM_ERROR = "Please enter at least one symptom"
 PREDICTION_ERROR = "Unable to predict conditions at this time"
 MEDICAL_DISCLAIMER = (
     "HealthTrack AI provides informational insights from a prototype machine learning model "
@@ -44,13 +56,6 @@ FEATURED_SYMPTOMS = [
     "wheezing",
     "burning urination",
 ]
-
-
-class EmptySymptomError(ValueError):
-    """Raised when the user submits without entering any symptom."""
-
-    def __init__(self, message: str = EMPTY_SYMPTOM_ERROR):
-        super().__init__(message)
 
 
 class SymptomService:
@@ -103,20 +108,8 @@ class SymptomService:
 
     @staticmethod
     def normalize_raw_symptoms(symptoms: Union[str, list[str], None]) -> tuple[Union[str, list[str]], str]:
-        """Validate non-empty symptoms and return (model_input, display_string)."""
-        if symptoms is None:
-            raise EmptySymptomError(EMPTY_SYMPTOM_ERROR)
-
-        if isinstance(symptoms, str):
-            cleaned = symptoms.strip()
-            if not cleaned:
-                raise EmptySymptomError(EMPTY_SYMPTOM_ERROR)
-            return cleaned, cleaned
-
-        cleaned_items = [str(item).strip() for item in symptoms if str(item).strip()]
-        if not cleaned_items:
-            raise EmptySymptomError(EMPTY_SYMPTOM_ERROR)
-        return cleaned_items, ", ".join(cleaned_items)
+        """Validate symptoms and return (model_input, display_string)."""
+        return validate_symptoms(symptoms)
 
     def get_available_symptoms(self) -> dict[str, Any]:
         """Return featured quick-pick symptoms and full known vocabulary."""
@@ -131,16 +124,21 @@ class SymptomService:
         self,
         symptoms: Union[str, list[str], None],
         patient_name: Optional[str] = None,
-        patient_age: Optional[int] = None,
+        patient_age: Union[int, str, None] = None,
         patient_email: Optional[str] = None,
         duration: Optional[str] = None,
         severity: Optional[str] = None,
         top_k: int = 5,
     ) -> dict[str, Any]:
         """
-        Validate symptom input, run ML prediction, enrich results, and store in SQLite DB.
+        Validate all user inputs, run ML prediction, enrich results, and store in SQLite DB.
         """
         model_input, raw_display = self.normalize_raw_symptoms(symptoms)
+        clean_name = validate_patient_name(patient_name)
+        clean_age = validate_patient_age(patient_age)
+        clean_email = validate_patient_email(patient_email)
+        clean_duration = validate_duration(duration)
+        clean_severity = validate_severity(severity)
 
         if self.model is None or not self.model.is_fitted:
             raise PredictionUnavailableError(PREDICTION_ERROR)
@@ -174,28 +172,18 @@ class SymptomService:
             )
 
         prediction_id = uuid.uuid4().hex[:12]
-        clean_name = (
-            patient_name.strip()
-            if isinstance(patient_name, str) and patient_name.strip()
-            else "Anonymous"
-        )
-        clean_email = (
-            patient_email.strip()
-            if isinstance(patient_email, str) and patient_email.strip()
-            else ""
-        )
 
         record = {
             "prediction_id": prediction_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "patient_name": clean_name,
-            "patient_age": patient_age,
+            "patient_age": clean_age,
             "patient_email": clean_email,
             "raw_input": raw_display,
             "matched_symptoms": raw_result["matched_symptoms"],
             "unrecognized_inputs": raw_result["unrecognized_inputs"],
-            "duration": duration.strip() if isinstance(duration, str) and duration.strip() else None,
-            "severity": severity.strip() if isinstance(severity, str) and severity.strip() else None,
+            "duration": clean_duration,
+            "severity": clean_severity,
             "predictions": enriched_predictions,
             "disclaimer": MEDICAL_DISCLAIMER,
         }
@@ -206,6 +194,8 @@ class SymptomService:
 
     def get_prediction(self, prediction_id: str) -> Optional[dict[str, Any]]:
         """Retrieve a stored prediction assessment from the database."""
+        if not is_valid_prediction_id(prediction_id):
+            return None
         record = self.db.get_by_prediction_id(prediction_id)
         if record is None:
             return None
@@ -214,12 +204,15 @@ class SymptomService:
         return record
 
     def save_result(self, prediction_id: str, patient_note: str = "") -> dict[str, Any]:
-        """Mark an assessment record as saved in the database with optional notes."""
+        """Mark an assessment record as saved in the database after validating note input."""
+        if not is_valid_prediction_id(prediction_id):
+            raise KeyError("Prediction session not found.")
+        clean_note = validate_patient_note(patient_note)
         saved_at = datetime.now(timezone.utc).isoformat()
         updated = self.db.mark_saved(
             prediction_id=prediction_id,
             saved_at=saved_at,
-            patient_note=patient_note,
+            patient_note=clean_note,
         )
         if updated is None:
             raise KeyError("Prediction session not found.")

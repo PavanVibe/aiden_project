@@ -19,11 +19,9 @@ class PredictRequest(BaseModel):
         max_length=120,
         description="Optional patient name or display identifier.",
     )
-    patient_age: Optional[int] = Field(
+    patient_age: Optional[Union[int, str]] = Field(
         default=None,
-        ge=0,
-        le=120,
-        description="Optional patient age in years.",
+        description="Optional patient age in years (0-120).",
     )
     patient_email: Optional[str] = Field(
         default=None,

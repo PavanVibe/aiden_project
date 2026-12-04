@@ -105,6 +105,11 @@
   <h2 id="save-heading">Save Results for Your Healthcare Visit</h2>
   <p class="muted">Save this assessment to your history with optional notes about triggers, medications tried, or questions for your doctor.</p>
 
+  <div id="save-error-feedback" class="alert alert-error hidden" role="alert">
+    <span class="alert-icon" aria-hidden="true">!</span>
+    <span id="save-error-text"></span>
+  </div>
+
   <div id="save-feedback" class="alert alert-success {% if not is_saved %}hidden{% endif %}" role="status">
     <span id="save-feedback-text">
       {% if is_saved %}Results saved to your assessment history. <a href="/saved">View Saved Results &rarr;</a>{% endif %}
@@ -112,10 +117,11 @@
   </div>
 
   <div class="form-group">
-    <label for="patient-note-input" class="form-label">Personal Notes (Optional)</label>
+    <label for="patient-note-input" class="form-label">Personal Notes (Optional, max 1000 characters)</label>
     <textarea
       id="patient-note-input"
       rows="2"
+      maxlength="1000"
       class="form-control"
       placeholder="e.g., Fever started last night; took acetaminophen at 8 AM."
     ></textarea>

@@ -12,7 +12,7 @@
   - Free-text symptom entry (comma-separated or natural language phrases like `"high temperature and throwing up"`).
   - Interactive quick-pick common symptom chips synchronized with the input field.
   - Optional duration and severity context fields.
-  - Client-side and server-side validation enforcing non-empty input (`Please enter at least one symptom`).
+  - Client-side and server-side validation gates ([`app/validators.py`](app/validators.py)) enforcing non-empty symptoms (`Please enter at least one symptom`), alphabetic symptom text, safe character/length limits, age range (`0-120`), email format, and allowed duration/severity selections.
 - **Machine Learning Condition Prediction (`ml/`):**
   - Pure-NumPy **Multinomial Naive Bayes** classifier with smooth Inverse Document Frequency (IDF) symptom weighting, Laplace smoothing (`alpha = 1.0`), and temperature-scaled probability calibration (`temperature = 2.6`).
   - Trained on a mock dataset ([`data/symptoms_dataset.json`](data/symptoms_dataset.json)) covering **14 common primary-care conditions** and **168 labeled symptom samples** across a **65-symptom vocabulary**.
@@ -38,6 +38,7 @@ aiden_project/
 │   ├── main.py              # FastAPI app factory and HTML/JSON routes
 │   ├── schemas.py           # Pydantic request/response schemas
 │   ├── services.py          # Prediction service, validation, DB & export logic
+│   ├── validators.py        # Shared input validation gates (symptoms, age, email, name, notes)
 │   ├── static/
 │   │   ├── css/styles.css   # Accessible clinical-modern stylesheet
 │   │   └── js/app.js        # Form validation, chip sync, save/delete actions
@@ -58,7 +59,8 @@ aiden_project/
 │       └── evaluation.json  # Held-out validation metrics report
 ├── tests/
 │   ├── test_ml.py           # ML pipeline unit tests
-│   └── test_app.py          # FastAPI endpoint & validation integration tests
+│   ├── test_app.py          # FastAPI endpoint & validation integration tests
+│   └── test_validators.py   # Input validation gate unit tests
 ├── requirements.txt
 └── run.py                   # Server launch entrypoint
 ```

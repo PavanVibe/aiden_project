@@ -6,34 +6,23 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, Form, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.schemas import PredictRequest, PredictResponse, SaveResultRequest, SavedResultRecord
 from app.services import (
-    EMPTY_SYMPTOM_ERROR,
     MEDICAL_DISCLAIMER,
     PREDICTION_ERROR,
-    EmptySymptomError,
     SymptomService,
 )
+from app.validators import InputValidationError
 from ml.model import PredictionUnavailableError
 
 APP_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = APP_DIR / "templates"
 STATIC_DIR = APP_DIR / "static"
-
-
-def _parse_optional_age(raw_age: str) -> Optional[int]:
-    cleaned = raw_age.strip()
-    if not cleaned:
-        return None
-    try:
-        age = int(cleaned)
-        return age if 0 <= age <= 120 else None
-    except ValueError:
-        return None
 
 
 def create_app(service: Optional[SymptomService] = None) -> FastAPI:
@@ -46,6 +35,17 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
 
     symptom_service = service or SymptomService()
     app.state.symptom_service = symptom_service
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        first_err = exc.errors()[0] if exc.errors() else {}
+        msg = first_err.get("msg", "Invalid request input.")
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": msg, "detail": msg},
+        )
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -119,12 +119,12 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
             record = svc.predict_conditions(
                 symptoms=symptoms,
                 patient_name=patient_name or None,
-                patient_age=_parse_optional_age(patient_age),
+                patient_age=patient_age if patient_age.strip() else None,
                 patient_email=patient_email or None,
                 duration=duration or None,
                 severity=severity or None,
             )
-        except EmptySymptomError:
+        except InputValidationError as exc:
             return templates.TemplateResponse(
                 request=request,
                 name="index.html",
@@ -133,7 +133,7 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                     "featured_symptoms": symptoms_info["featured"],
                     "vocabulary": symptoms_info["vocabulary"],
                     "disclaimer": MEDICAL_DISCLAIMER,
-                    "error_message": EMPTY_SYMPTOM_ERROR,
+                    "error_message": str(exc),
                     "submitted_symptoms": symptoms,
                     "submitted_name": patient_name,
                     "submitted_age": patient_age,
@@ -202,14 +202,15 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
     ) -> HTMLResponse:
         """Render the relational database table view of all stored user data & symptoms."""
         svc = _svc()
-        records = svc.list_all_records(search=q, saved_only=saved_only)
+        safe_q = q.strip()[:120]
+        records = svc.list_all_records(search=safe_q, saved_only=saved_only)
         stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="database.html",
             context={
                 "records": records,
-                "search_query": q,
+                "search_query": safe_q,
                 "saved_only": saved_only,
                 "saved_count": stats["saved_records"],
                 "total_records": stats["total_records"],
@@ -231,10 +232,10 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                 severity=payload.severity,
             )
             return JSONResponse(status_code=status.HTTP_200_OK, content=record)
-        except EmptySymptomError:
+        except InputValidationError as exc:
             return JSONResponse(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                content={"error": EMPTY_SYMPTOM_ERROR, "detail": EMPTY_SYMPTOM_ERROR},
+                content={"error": str(exc), "detail": str(exc)},
             )
         except PredictionUnavailableError:
             status_code = (
@@ -265,7 +266,8 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
     async def api_list_records(q: str = "", saved_only: bool = False) -> dict:
         """Return all stored user data and symptom rows from the SQLite database table."""
         svc = _svc()
-        records = svc.list_all_records(search=q, saved_only=saved_only)
+        safe_q = q.strip()[:120]
+        records = svc.list_all_records(search=safe_q, saved_only=saved_only)
         return {
             "items": records,
             "count": len(records),
@@ -275,6 +277,11 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
     @app.delete("/api/records/{record_id}")
     async def api_delete_record(record_id: int) -> dict:
         """Permanently delete a record from the database table by integer ID."""
+        if record_id < 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Record ID must be a positive integer.",
+            )
         deleted = _svc().delete_database_record(record_id)
         if not deleted:
             raise HTTPException(
@@ -299,12 +306,18 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
         return {"items": records, "count": len(records)}
 
     @app.post("/api/saved", response_model=SavedResultRecord, status_code=status.HTTP_201_CREATED)
-    async def api_save_result(payload: SaveResultRequest) -> dict:
+    async def api_save_result(payload: SaveResultRequest) -> JSONResponse:
         """Save a prediction result in the database for future reference."""
         try:
-            return _svc().save_result(
+            saved = _svc().save_result(
                 prediction_id=payload.prediction_id,
                 patient_note=payload.patient_note or "",
+            )
+            return JSONResponse(status_code=status.HTTP_201_CREATED, content=saved)
+        except InputValidationError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"error": str(exc), "detail": str(exc)},
             )
         except KeyError as exc:
             raise HTTPException(

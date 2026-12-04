@@ -199,6 +199,48 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         after = await self.client.get("/api/records")
         self.assertEqual(after.json()["count"], 1)
 
+    async def test_input_validation_gates_reject_invalid_user_data(self) -> None:
+        bad_payloads = [
+            {"symptoms": "123456"},
+            {"symptoms": "<script>alert(1)</script>"},
+            {"symptoms": "fever, cough", "patient_name": "Invalid123"},
+            {"symptoms": "fever, cough", "patient_age": 150},
+            {"symptoms": "fever, cough", "patient_age": "not-a-number"},
+            {"symptoms": "fever, cough", "patient_email": "invalid-email"},
+            {"symptoms": "fever, cough", "duration": "10 years"},
+            {"symptoms": "fever, cough", "severity": "Extreme"},
+        ]
+        for payload in bad_payloads:
+            resp = await self.client.post("/api/predict", json=payload)
+            self.assertEqual(resp.status_code, 400, f"Expected 400 for {payload}")
+            self.assertIn("error", resp.json())
+
+        # HTML form submission with invalid age/email renders form error
+        form_bad = await self.client.post(
+            "/results",
+            data={
+                "symptoms": "fever, cough",
+                "patient_age": "200",
+                "patient_email": "bad-email",
+            },
+        )
+        self.assertEqual(form_bad.status_code, 400)
+        self.assertIn("Please enter a valid age between 0 and 120.", form_bad.text)
+
+        # Invalid note on save is rejected
+        valid = await self.client.post("/api/predict", json={"symptoms": "fever, cough"})
+        pred_id = valid.json()["prediction_id"]
+        bad_save = await self.client.post(
+            "/api/saved",
+            json={"prediction_id": pred_id, "patient_note": "<script>bad()</script>"},
+        )
+        self.assertEqual(bad_save.status_code, 400)
+        self.assertIn("HTML tags", bad_save.json()["error"])
+
+        # Invalid record id gate
+        bad_del = await self.client.delete("/api/records/0")
+        self.assertEqual(bad_del.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

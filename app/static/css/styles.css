@@ -293,6 +293,11 @@ h2 {
   box-shadow: 0 0 0 3px rgba(13, 148, 136, 0.16);
 }
 
+.form-control.input-invalid {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12);
+}
+
 .help-text {
   display: block;
   margin-top: 0.35rem;
