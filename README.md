@@ -140,6 +140,8 @@ Open **http://127.0.0.1:8000** in your browser.
 
 ## Model Training & Evaluation
 
+See [`docs/MODEL_TRAINING_AND_EVALUATION.md`](docs/MODEL_TRAINING_AND_EVALUATION.md) for the full dataset analysis, deduplicated split methodology, calibration math, and error analysis.
+
 1. **Dataset (`data/kaggle/dataset.csv`):** 4,920 labeled records (304 unique symptom profiles) across 41 conditions and 131 canonical symptoms.
 2. **Preprocessing (`ml/preprocessing.py`):** Normalizes underscores/whitespace and resolves patient synonyms (`SYMPTOM_SYNONYMS`) longest-match-first, then applies smooth IDF weighting.
 3. **Evaluation (`ml/train.py`):** Evaluates on deduplicated unique symptom profiles using a stratified 75/25 split (`seed = 42`: 230 train / 74 test profiles) to prevent duplicate leakage, then refits `ml/artifacts/model.json` on all 4,920 samples.

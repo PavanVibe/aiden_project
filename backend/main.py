@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+import logging
 from pathlib import Path
 from typing import Optional
 
@@ -95,6 +96,15 @@ def create_app(
         msg = first_err.get("msg", "Invalid request input.")
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
+            content={"error": msg, "detail": msg},
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+        logging.getLogger(__name__).exception("Unhandled application error: %s", exc)
+        msg = "An unexpected error occurred. Please try again."
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"error": msg, "detail": msg},
         )
 
