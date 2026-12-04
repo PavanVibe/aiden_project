@@ -22,9 +22,9 @@ class TestMLPipeline(unittest.TestCase):
             "I have high temperature, throwing up, and stuffy nose",
             vocab,
         )
-        self.assertIn("fever", matched)
+        self.assertIn("high fever", matched)
         self.assertIn("vomiting", matched)
-        self.assertIn("nasal congestion", matched)
+        self.assertIn("congestion", matched)
         self.assertEqual(unrecognized, [])
 
     def test_extract_symptoms_returns_empty_for_unrecognized_input(self) -> None:
@@ -72,6 +72,7 @@ class TestMLPipeline(unittest.TestCase):
                 dataset_path=DEFAULT_DATASET_PATH,
                 model_path=tmp_path / "model.json",
                 eval_path=tmp_path / "evaluation.json",
+                conditions_path=tmp_path / "conditions.json",
             )
             metrics = report["validation_metrics"]
             self.assertGreaterEqual(metrics["top1_accuracy"], 0.85)

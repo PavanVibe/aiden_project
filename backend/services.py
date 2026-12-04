@@ -24,34 +24,44 @@ from backend.validators import (
     validate_symptoms,
 )
 from ml.model import PredictionUnavailableError, SymptomNaiveBayesClassifier
-from ml.train import DEFAULT_DATASET_PATH, DEFAULT_EVAL_PATH, DEFAULT_MODEL_PATH
+from ml.train import (
+    DEFAULT_CONDITIONS_PATH,
+    DEFAULT_DATASET_PATH,
+    DEFAULT_EVAL_PATH,
+    DEFAULT_MODEL_PATH,
+    load_kaggle_condition_metadata,
+)
 
 logger = logging.getLogger(__name__)
 
 PREDICTION_ERROR = "Unable to predict conditions at this time"
 MEDICAL_DISCLAIMER = (
     "HealthTrack AI provides informational insights from a prototype machine learning model "
-    "trained on a mock dataset. This is not a medical diagnosis. Please consult a qualified "
-    "healthcare provider for clinical advice, diagnosis, or treatment."
+    "trained on a public Kaggle symptom-disease dataset. This is not a medical diagnosis. "
+    "Please consult a qualified healthcare provider for clinical advice, diagnosis, or treatment."
 )
 
 FEATURED_SYMPTOMS = [
-    "fever",
+    "high fever",
     "cough",
-    "sore throat",
+    "throat irritation",
     "runny nose",
     "headache",
     "fatigue",
     "nausea",
-    "shortness of breath",
-    "body aches",
-    "sneezing",
-    "nasal congestion",
+    "breathlessness",
+    "muscle pain",
+    "continuous sneezing",
+    "congestion",
     "chills",
     "dizziness",
-    "heartburn",
-    "wheezing",
-    "burning urination",
+    "acidity",
+    "skin rash",
+    "burning micturition",
+    "vomiting",
+    "joint pain",
+    "chest pain",
+    "itching",
 ]
 
 
@@ -61,11 +71,13 @@ class SymptomService:
         model_path: Path = DEFAULT_MODEL_PATH,
         dataset_path: Path = DEFAULT_DATASET_PATH,
         eval_path: Path = DEFAULT_EVAL_PATH,
+        conditions_path: Path = DEFAULT_CONDITIONS_PATH,
         db_path: Optional[Path] = None,
     ):
         self.model_path = Path(model_path)
         self.dataset_path = Path(dataset_path)
         self.eval_path = Path(eval_path)
+        self.conditions_path = Path(conditions_path)
         self.db = SymptomDatabase(db_path or DEFAULT_DB_PATH)
         self.model: Optional[SymptomNaiveBayesClassifier] = None
         self.condition_metadata: dict[str, dict[str, Any]] = {}
@@ -74,7 +86,13 @@ class SymptomService:
 
     def _load_resources(self) -> None:
         try:
-            if self.dataset_path.exists():
+            if self.conditions_path.exists():
+                self.condition_metadata = json.loads(
+                    self.conditions_path.read_text(encoding="utf-8")
+                )
+            elif self.dataset_path.suffix.lower() == ".csv" and self.dataset_path.exists():
+                self.condition_metadata = load_kaggle_condition_metadata(self.dataset_path.parent)
+            elif self.dataset_path.suffix.lower() == ".json" and self.dataset_path.exists():
                 dataset = json.loads(self.dataset_path.read_text(encoding="utf-8"))
                 self.condition_metadata = {
                     item["name"]: item for item in dataset.get("conditions", [])

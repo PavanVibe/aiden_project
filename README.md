@@ -15,7 +15,7 @@
   - Client-side and server-side validation gates ([`backend/validators.py`](backend/validators.py)) enforcing non-empty symptoms (`Please enter at least one symptom`), alphabetic symptom text, safe character/length limits, age range (`0-120`), email format, and allowed duration/severity selections.
 - **Machine Learning Condition Prediction (`ml/`):**
   - Pure-NumPy **Multinomial Naive Bayes** classifier with smooth Inverse Document Frequency (IDF) symptom weighting, Laplace smoothing (`alpha = 1.0`), and temperature-scaled probability calibration (`temperature = 2.6`).
-  - Trained on a mock dataset ([`data/symptoms_dataset.json`](data/symptoms_dataset.json)) covering **14 common primary-care conditions** and **168 labeled symptom samples** across a **65-symptom vocabulary**.
+  - Trained on the public Kaggle **Disease Symptom Description Dataset** ([`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset), saved under `data/kaggle/`) covering **41 health conditions** and **4,920 labeled symptom records** across a **131-symptom vocabulary**.
   - Synonym normalization ([`ml/preprocessing.py`](ml/preprocessing.py)) maps everyday patient wording (e.g., `"stuffy nose"`, `"tired"`, `"hurts to pee"`) to canonical symptom terms.
 - **Results Display, Save Workflow & Database Table (`/results`, `/saved`, `/database`):**
   - Displays the **top 5 potential conditions** (always at least 3) with confidence scores, progress bars, matched symptoms, and pre-visit care guidance.
@@ -50,14 +50,17 @@ aiden_project/
 │       ├── results.html     # Ranked conditions & save/export page
 │       └── saved.html       # Saved assessments history page
 ├── ml/
+│   ├── download_kaggle.py   # Downloads & extracts the Kaggle dataset
 │   ├── preprocessing.py     # Text normalization, synonym matching, IDF vectorizer
 │   ├── model.py             # SymptomNaiveBayesClassifier & JSON serialization
-│   ├── train.py             # Stratified train/test evaluation & training script
+│   ├── train.py             # Deduplicated stratified evaluation & training script
 │   └── artifacts/
+│       ├── conditions.json  # Kaggle condition descriptions and precautions
 │       ├── model.json       # Trained Naive Bayes weights & vocabulary
 │       └── evaluation.json  # Held-out validation metrics report
 ├── data/
-│   └── symptoms_dataset.json # Synthetic symptom-to-condition dataset
+│   ├── kaggle/              # Downloaded Kaggle CSVs (dataset.csv, descriptions, precautions)
+│   └── symptoms_dataset.json # Initial prototype dataset
 ├── tests/
 │   ├── test_ml.py           # ML pipeline unit tests
 │   ├── test_app.py          # FastAPI endpoint & validation integration tests
@@ -78,11 +81,12 @@ Python 3.10+ is recommended. Install required packages:
 pip install -r requirements.txt
 ```
 
-### 2. (Optional) Retrain and Evaluate the Model
+### 2. (Optional) Download & Retrain on the Kaggle Dataset
 
-A pre-trained model artifact is already included in `ml/artifacts/model.json`. To retrain from `data/symptoms_dataset.json` and regenerate evaluation metrics:
+The Kaggle CSVs and pre-trained model artifacts are included in `data/kaggle/` and `ml/artifacts/`. To re-download from Kaggle and retrain:
 
 ```bash
+python -m ml.download_kaggle
 python -m ml.train
 ```
 
@@ -104,23 +108,23 @@ Open your browser to **http://127.0.0.1:8000**.
 
 ## Model Training & Evaluation Overview
 
-1. **Dataset (`data/symptoms_dataset.json`):**
-   - 14 primary-care conditions (*Common Cold, Influenza (Flu), COVID-19, Seasonal Allergies, Migraine, Tension Headache, Acute Bronchitis, Strep Throat, Sinusitis, Gastroenteritis, Acid Reflux (GERD), Urinary Tract Infection (UTI), Asthma Flare-up, Dehydration*).
-   - 168 labeled symptom combinations (12 samples per condition) with realistic symptom overlap.
+1. **Dataset (`data/kaggle/dataset.csv`, `symptom_Description.csv`, `symptom_precaution.csv`):**
+   - Downloaded from Kaggle (`itachi9604/disease-symptom-description-dataset`).
+   - **41 conditions**, **4,920 labeled symptom records** (**304 unique symptom profiles**), and **131 canonical symptoms**.
 2. **Preprocessing & Vectorization (`ml/preprocessing.py`):**
-   - Free-text inputs are lowercased, split, and scanned longest-match-first against canonical terms and clinical synonyms (`SYMPTOM_SYNONYMS`).
-   - Extracted symptom lists are transformed using smooth IDF weighting so specific symptoms (e.g., `burning urination`, `loss of smell`) carry higher discriminative weight than broad symptoms (`fatigue`).
+   - Underscores and whitespace are normalized (`normalize_text`), and everyday patient terms (`SYMPTOM_SYNONYMS`, e.g., `fever` -> `high fever`, `burning urination` -> `burning micturition`) are mapped longest-match-first.
+   - Extracted symptom lists are transformed using smooth IDF weighting so specific symptoms carry higher discriminative weight than broad symptoms (`fatigue`).
 3. **Classifier (`ml/model.py`):**
    - `SymptomNaiveBayesClassifier` computes class log-priors and Laplace-smoothed log-likelihoods (`alpha = 1.0`), then applies temperature-scaled softmax (`temperature = 2.6`) to generate calibrated confidence scores across conditions.
    - If zero known symptoms are extracted or the model is unavailable, `PredictionUnavailableError("Unable to predict conditions at this time")` is raised.
 4. **Validation Metrics (`ml/artifacts/evaluation.json`):**
-   - Evaluated using a deterministic **75/25 stratified split** (`seed = 42`: 126 training samples / 42 test samples):
-     - **Top-1 Accuracy:** `97.6%` (`0.9762`)
+   - Evaluated on deduplicated unique symptom profiles using a deterministic **75/25 stratified split** (`seed = 42`: 230 train / 74 test unique profiles, preventing train/test duplicate leakage):
+     - **Top-1 Accuracy:** `98.7%` (`0.9865`)
      - **Top-3 Accuracy:** `100.0%` (`1.0000`)
-     - **Macro Precision:** `98.2%` (`0.9821`)
-     - **Macro Recall:** `97.6%` (`0.9762`)
-     - **Macro F1-Score:** `97.5%` (`0.9755`)
-   - After recording held-out validation metrics, the production artifact (`ml/artifacts/model.json`) is fitted on all 168 mock samples.
+     - **Macro Precision:** `99.2%` (`0.9919`)
+     - **Macro Recall:** `98.8%` (`0.9878`)
+     - **Macro F1-Score:** `98.7%` (`0.9870`)
+   - After recording held-out validation metrics, the production artifact (`ml/artifacts/model.json`) is fitted on all 4,920 Kaggle samples.
 
 ---
 
@@ -148,28 +152,28 @@ Open your browser to **http://127.0.0.1:8000**.
 ```json
 {
   "prediction_id": "a1b2c3d4e5f6",
-  "matched_symptoms": ["fever", "dry cough", "fatigue"],
+  "matched_symptoms": ["high fever", "cough", "fatigue"],
   "predictions": [
     {
-      "condition": "COVID-19",
-      "confidence": 0.4534,
-      "confidence_percent": 45.3,
-      "matching_symptoms": ["fever", "dry cough", "fatigue"],
-      "urgency": "Testing & Routine / Prompt Care if Severe"
+      "condition": "Bronchial Asthma",
+      "confidence": 0.7464,
+      "confidence_percent": 74.6,
+      "matching_symptoms": ["high fever", "cough", "fatigue"],
+      "urgency": "Prompt Medical Advice Recommended"
     },
     {
-      "condition": "Influenza (Flu)",
-      "confidence": 0.4317,
-      "confidence_percent": 43.2,
-      "matching_symptoms": ["fever", "dry cough", "fatigue"],
-      "urgency": "Routine / Prompt Care for High-Risk"
+      "condition": "Pneumonia",
+      "confidence": 0.1593,
+      "confidence_percent": 15.9,
+      "matching_symptoms": ["high fever", "cough", "fatigue"],
+      "urgency": "Prompt Medical Advice Recommended"
     },
     {
-      "condition": "Acute Bronchitis",
-      "confidence": 0.0258,
-      "confidence_percent": 2.6,
-      "matching_symptoms": ["fatigue"],
-      "urgency": "Routine / Prompt if Breathing Issues"
+      "condition": "Tuberculosis",
+      "confidence": 0.0615,
+      "confidence_percent": 6.1,
+      "matching_symptoms": ["high fever", "cough", "fatigue"],
+      "urgency": "Prompt Medical Advice Recommended"
     }
   ]
 }

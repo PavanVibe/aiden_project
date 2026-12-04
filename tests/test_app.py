@@ -62,7 +62,7 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(len(data["predictions"]), 3)
         self.assertEqual(data["patient_name"], "Alex Morgan")
         self.assertEqual(data["patient_age"], 34)
-        self.assertIn("COVID-19", [p["condition"] for p in data["predictions"]])
+        self.assertIn("Bronchial Asthma", [p["condition"] for p in data["predictions"]])
 
         page_resp = await self.client.get(f"/results?id={data['prediction_id']}")
         self.assertEqual(page_resp.status_code, 200)
