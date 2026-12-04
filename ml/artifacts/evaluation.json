@@ -1,0 +1,110 @@
+{
+  "model_type": "Multinomial Naive Bayes (IDF-weighted, Laplace smoothing)",
+  "trained_at": "2026-12-04T11:17:42.974172+00:00",
+  "hyperparameters": {
+    "alpha": 1.0,
+    "temperature": 2.6,
+    "split_strategy": "stratified_75_25_seed_42"
+  },
+  "dataset_summary": {
+    "total_samples": 168,
+    "train_samples": 126,
+    "test_samples": 42,
+    "num_conditions": 14,
+    "vocabulary_size": 65
+  },
+  "validation_metrics": {
+    "test_samples": 42,
+    "top1_accuracy": 0.9762,
+    "top3_accuracy": 1.0,
+    "macro_precision": 0.9821,
+    "macro_recall": 0.9762,
+    "macro_f1": 0.9755,
+    "per_class": {
+      "Acid Reflux (GERD)": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Acute Bronchitis": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Asthma Flare-up": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "COVID-19": {
+        "precision": 1.0,
+        "recall": 0.6667,
+        "f1_score": 0.8,
+        "support": 3
+      },
+      "Common Cold": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Dehydration": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Gastroenteritis": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Influenza (Flu)": {
+        "precision": 0.75,
+        "recall": 1.0,
+        "f1_score": 0.8571,
+        "support": 3
+      },
+      "Migraine": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Seasonal Allergies": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Sinusitis": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Strep Throat": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Tension Headache": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      },
+      "Urinary Tract Infection (UTI)": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "support": 3
+      }
+    }
+  }
+}
