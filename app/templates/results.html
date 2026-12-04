@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+
+{% block title %}HealthTrack AI — Prediction Results{% endblock %}
+
+{% block content %}
+<div class="page-actions-top">
+  <a href="/" class="back-link">&larr; Check New Symptoms</a>
+  <span class="assessment-id">Assessment ID: <code>{{ result.prediction_id }}</code></span>
+</div>
+
+<section class="card summary-card" aria-labelledby="results-heading">
+  <div class="summary-header">
+    <div>
+      <div class="hero-badge">AI Assessment Complete</div>
+      <h1 id="results-heading">Potential Health Conditions</h1>
+      <p class="muted">
+        Based on your input, here are the top {{ result.predictions | length }} potential conditions ranked by model confidence score.
+      </p>
+    </div>
+    <div class="summary-cta-group no-print">
+      <a href="/api/export/{{ result.prediction_id }}" class="btn btn-secondary">Download Report (.txt)</a>
+      <button type="button" id="print-report-btn" class="btn btn-secondary">Print Summary</button>
+    </div>
+  </div>
+
+  <div class="patient-context">
+    <div class="context-item">
+      <span class="context-label">Entered Symptoms</span>
+      <span class="context-value">{{ result.raw_input }}</span>
+    </div>
+    <div class="context-item">
+      <span class="context-label">Recognized Terms</span>
+      <div class="pill-list">
+        {% for sym in result.matched_symptoms %}
+        <span class="pill pill-teal">{{ sym }}</span>
+        {% endfor %}
+      </div>
+    </div>
+    {% if result.duration or result.severity %}
+    <div class="context-item">
+      <span class="context-label">Additional Context</span>
+      <span class="context-value">
+        {% if result.duration %}Duration: <strong>{{ result.duration }}</strong>{% endif %}
+        {% if result.duration and result.severity %} &middot; {% endif %}
+        {% if result.severity %}Severity: <strong>{{ result.severity }}</strong>{% endif %}
+      </span>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="predictions-section" aria-label="Predicted Conditions">
+  {% for pred in result.predictions %}
+  <article class="card prediction-card {% if loop.index == 1 %}top-prediction{% endif %}">
+    <div class="prediction-header">
+      <div class="prediction-title-wrap">
+        <span class="rank-badge">#{{ loop.index }}</span>
+        <div>
+          <h2 class="condition-name">{{ pred.condition }}</h2>
+          <span class="category-tag">{{ pred.category }} &middot; {{ pred.urgency }}</span>
+        </div>
+      </div>
+      <div class="confidence-readout" aria-label="Confidence score {{ pred.confidence_percent }} percent">
+        <span class="confidence-number">{{ "%.1f"|format(pred.confidence_percent) }}%</span>
+        <span class="confidence-label">Confidence</span>
+      </div>
+    </div>
+
+    <div class="confidence-bar-track" role="progressbar" aria-valuenow="{{ pred.confidence_percent }}" aria-valuemin="0" aria-valuemax="100">
+      <div class="confidence-bar-fill" style="width: {{ [pred.confidence_percent, 4] | max }}%;"></div>
+    </div>
+
+    {% if pred.description %}
+    <p class="condition-desc">{{ pred.description }}</p>
+    {% endif %}
+
+    <div class="prediction-meta">
+      <div>
+        <span class="meta-label">Matching Symptoms:</span>
+        {% for m in pred.matching_symptoms %}
+        <span class="pill pill-neutral">{{ m }}</span>
+        {% endfor %}
+      </div>
+      {% if pred.guidance %}
+      <div class="guidance-box">
+        <strong>Pre-Visit Guidance:</strong> {{ pred.guidance }}
+      </div>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+
+<section class="card save-card no-print" aria-labelledby="save-heading">
+  <h2 id="save-heading">Save Results for Your Healthcare Visit</h2>
+  <p class="muted">Save this assessment to your history with optional notes about triggers, medications tried, or questions for your doctor.</p>
+
+  <div id="save-feedback" class="alert alert-success {% if not is_saved %}hidden{% endif %}" role="status">
+    <span id="save-feedback-text">
+      {% if is_saved %}Results saved to your assessment history. <a href="/saved">View Saved Results &rarr;</a>{% endif %}
+    </span>
+  </div>
+
+  <div class="form-group">
+    <label for="patient-note-input" class="form-label">Personal Notes (Optional)</label>
+    <textarea
+      id="patient-note-input"
+      rows="2"
+      class="form-control"
+      placeholder="e.g., Fever started last night; took acetaminophen at 8 AM."
+    ></textarea>
+  </div>
+
+  <div class="form-actions">
+    <button
+      type="button"
+      id="save-results-btn"
+      class="btn btn-primary"
+      data-prediction-id="{{ result.prediction_id }}"
+    >
+      {% if is_saved %}Update Saved Results{% else %}Save Results{% endif %}
+    </button>
+    <a href="/saved" class="btn btn-secondary">View Saved History</a>
+  </div>
+</section>
+
+<div class="disclaimer-box">
+  <strong>Important Reminder:</strong> {{ result.disclaimer }}
+</div>
+{% endblock %}

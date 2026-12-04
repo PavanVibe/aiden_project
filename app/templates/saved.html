@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+
+{% block title %}HealthTrack AI — Saved Assessments{% endblock %}
+
+{% block content %}
+<div class="page-actions-top">
+  <a href="/" class="back-link">&larr; Back to Symptom Checker</a>
+</div>
+
+<section class="card">
+  <div class="summary-header">
+    <div>
+      <div class="hero-badge">Patient History</div>
+      <h1>Saved Symptom Assessments</h1>
+      <p class="muted">Review saved predictions and notes before speaking with your healthcare provider.</p>
+    </div>
+  </div>
+
+  {% if not saved_records %}
+  <div class="empty-state">
+    <p>You have not saved any symptom assessments yet.</p>
+    <a href="/" class="btn btn-primary">Start a Symptom Check</a>
+  </div>
+  {% else %}
+  <div class="saved-list" id="saved-list">
+    {% for item in saved_records %}
+    <article class="saved-item" data-saved-id="{{ item.saved_id }}">
+      <div class="saved-item-header">
+        <div>
+          <h3>{{ item.raw_input }}</h3>
+          <small class="muted">Saved: {{ item.saved_at[:19].replace('T', ' ') }} UTC</small>
+        </div>
+        <div class="saved-item-actions">
+          <a href="/results?id={{ item.prediction_id }}" class="btn btn-secondary btn-sm">View Details</a>
+          <a href="/api/export/{{ item.prediction_id }}" class="btn btn-secondary btn-sm">Download</a>
+          <button type="button" class="btn btn-danger btn-sm delete-saved-btn" data-saved-id="{{ item.saved_id }}">Delete</button>
+        </div>
+      </div>
+
+      {% if item.patient_note %}
+      <p class="saved-note"><strong>Note:</strong> {{ item.patient_note }}</p>
+      {% endif %}
+
+      <div class="saved-top-conditions">
+        {% for pred in item.predictions[:3] %}
+        <div class="saved-cond-chip">
+          <span>{{ pred.condition }}</span>
+          <strong>{{ "%.1f"|format(pred.confidence_percent) }}%</strong>
+        </div>
+        {% endfor %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

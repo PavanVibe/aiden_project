@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}HealthTrack AI — Symptom Assessment{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='css/styles.css') }}" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="/" class="brand" aria-label="HealthTrack AI Home">
+        <span class="brand-mark" aria-hidden="true">+</span>
+        <span class="brand-text">
+          <strong>HealthTrack AI</strong>
+          <small>Pre-Visit Symptom Companion</small>
+        </span>
+      </a>
+      <nav class="site-nav" aria-label="Primary Navigation">
+        <a href="/" class="nav-link {% if request.url.path == '/' %}active{% endif %}">Symptom Checker</a>
+        <a href="/saved" class="nav-link {% if request.url.path == '/saved' %}active{% endif %}">
+          Saved Results
+          <span class="badge-count" id="nav-saved-count">{{ saved_count | default(0) }}</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <p>
+        <strong>Medical Disclaimer:</strong> HealthTrack AI uses a prototype machine learning model trained on a mock dataset for educational and pre-visit preparation purposes only. It is not a medical diagnosis. Seek immediate emergency care for severe symptoms.
+      </p>
+    </div>
+  </footer>
+
+  <script src="{{ url_for('static', path='js/app.js') }}" defer></script>
+</body>
+</html>

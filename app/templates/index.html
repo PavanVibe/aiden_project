@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% block title %}HealthTrack AI — Check Your Symptoms{% endblock %}
+
+{% block content %}
+<section class="hero-card">
+  <div class="hero-badge">AI-Assisted Pre-Visit Preparation</div>
+  <h1>Understand your symptoms before your doctor visit</h1>
+  <p class="hero-subtitle">
+    Enter the symptoms you are experiencing below or select from common symptoms. Our Naive Bayes model estimates potential health conditions and confidence scores to help you prepare informed questions for your healthcare provider.
+  </p>
+</section>
+
+<section class="card form-card" aria-labelledby="symptom-form-heading">
+  <div class="card-header">
+    <h2 id="symptom-form-heading">Enter Your Symptoms</h2>
+    <p class="muted">Separate multiple symptoms with commas (for example: <code>fever, dry cough, fatigue</code>) or describe them naturally.</p>
+  </div>
+
+  <div
+    id="error-banner"
+    class="alert alert-error {% if not error_message %}hidden{% endif %}"
+    role="alert"
+    aria-live="assertive"
+  >
+    <span class="alert-icon" aria-hidden="true">!</span>
+    <span id="error-message-text">{{ error_message or '' }}</span>
+  </div>
+
+  <form id="symptom-form" action="/results" method="POST" novalidate>
+    <div class="form-group">
+      <label for="symptoms-input" class="form-label">
+        Symptoms <span class="required-mark">*</span>
+      </label>
+      <textarea
+        id="symptoms-input"
+        name="symptoms"
+        rows="3"
+        class="form-control"
+        placeholder="e.g., fever, sore throat, headache, fatigue"
+        aria-describedby="symptoms-help"
+      >{{ submitted_symptoms }}</textarea>
+      <small id="symptoms-help" class="help-text">
+        Tip: Include at least one symptom. Click quick-add chips below to build your list faster.
+      </small>
+    </div>
+
+    <div class="form-group">
+      <span class="form-label">Common Symptoms (Click to add or remove)</span>
+      <div class="chip-grid" id="symptom-chips" role="group" aria-label="Quick select common symptoms">
+        {% for sym in featured_symptoms %}
+        <button
+          type="button"
+          class="symptom-chip"
+          data-symptom="{{ sym }}"
+          aria-pressed="false"
+        >
+          + {{ sym }}
+        </button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="form-group">
+        <label for="duration-select" class="form-label">How long have you had these symptoms? (Optional)</label>
+        <select id="duration-select" name="duration" class="form-control">
+          <option value="">Select duration...</option>
+          <option value="Less than 24 hours" {% if selected_duration == 'Less than 24 hours' %}selected{% endif %}>Less than 24 hours</option>
+          <option value="1-3 days" {% if selected_duration == '1-3 days' %}selected{% endif %}>1-3 days</option>
+          <option value="4-7 days" {% if selected_duration == '4-7 days' %}selected{% endif %}>4-7 days</option>
+          <option value="More than 1 week" {% if selected_duration == 'More than 1 week' %}selected{% endif %}>More than 1 week</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="severity-select" class="form-label">Overall Severity (Optional)</label>
+        <select id="severity-select" name="severity" class="form-control">
+          <option value="">Select severity...</option>
+          <option value="Mild" {% if selected_severity == 'Mild' %}selected{% endif %}>Mild</option>
+          <option value="Moderate" {% if selected_severity == 'Moderate' %}selected{% endif %}>Moderate</option>
+          <option value="Severe" {% if selected_severity == 'Severe' %}selected{% endif %}>Severe</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" id="submit-btn" class="btn btn-primary">
+        Analyze Symptoms
+      </button>
+      <button type="button" id="clear-btn" class="btn btn-secondary">
+        Clear
+      </button>
+    </div>
+  </form>
+</section>
+
+<section class="info-grid" aria-label="How HealthTrack AI works">
+  <article class="info-card">
+    <h3>1. Describe Symptoms</h3>
+    <p>Enter symptoms in plain language or select common symptoms. Synonym matching normalizes phrases like "high temperature" to "fever".</p>
+  </article>
+  <article class="info-card">
+    <h3>2. ML Condition Scoring</h3>
+    <p>Our Multinomial Naive Bayes model evaluates your symptoms against 14 primary-care conditions and ranks top matches by confidence.</p>
+  </article>
+  <article class="info-card">
+    <h3>3. Save for Your Visit</h3>
+    <p>Review top candidate conditions, save your results with personal notes, or download a summary to share with your clinician.</p>
+  </article>
+</section>
+{% endblock %}
