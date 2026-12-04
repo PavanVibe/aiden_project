@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 import logging
+import os
 from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
@@ -52,6 +53,13 @@ AUTH_COOKIE_NAME = "healthtrack_token"
 DEFAULT_PAGE_SIZE = 10
 
 
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _safe_next_path(raw_next: str) -> str:
     candidate = (raw_next or "").strip()
     if candidate.startswith("/") and not candidate.startswith("//"):
@@ -98,6 +106,7 @@ def _rate_limit_headers(res: RateLimitResult) -> dict[str, str]:
 def create_app(
     service: Optional[SymptomService] = None,
     rate_limiter: Optional[SlidingWindowRateLimiter] = None,
+    require_auth: Optional[bool] = None,
 ) -> FastAPI:
     app = FastAPI(
         title="HealthTrack AI",
@@ -105,8 +114,10 @@ def create_app(
         version="1.2.0",
     )
 
+    auth_required = _env_flag("HEALTHTRACK_REQUIRE_AUTH", False) if require_auth is None else bool(require_auth)
     symptom_service = service or SymptomService()
     auth_limiter = rate_limiter or SlidingWindowRateLimiter(max_requests=5, window_seconds=60)
+    app.state.require_auth = auth_required
     app.state.symptom_service = symptom_service
     app.state.auth_rate_limiter = auth_limiter
 
@@ -148,9 +159,11 @@ def create_app(
         except AuthenticationError:
             return None
 
-    def _require_api_user(request: Request) -> dict:
-        user = getattr(request.state, "current_user", None) or _current_user(request)
+    def _resolve_api_user(request: Request) -> Optional[dict]:
+        user = getattr(request.state, "current_user", None)
         if user is None:
+            user = _current_user(request)
+        if user is None and auth_required:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication required.",
@@ -166,7 +179,7 @@ def create_app(
         path = request.url.path
         if path.startswith("/api/") and path not in _PUBLIC_API_PATHS:
             user = _current_user(request)
-            if user is None:
+            if user is None and auth_required:
                 msg = "Authentication required."
                 return JSONResponse(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -184,17 +197,22 @@ def create_app(
     def _nav_context(svc: SymptomService, request: Request, user: Optional[dict] = None) -> dict:
         active_user = user if user is not None else _current_user(request)
         uid = active_user["user_id"] if active_user else None
-        stats = svc.get_database_stats(user_id=uid) if uid else {
-            "saved_records": 0,
-            "total_records": 0,
-            "daily_logs": 0,
-        }
+        stats = (
+            svc.get_database_stats(user_id=uid)
+            if (uid or not auth_required)
+            else {
+                "saved_records": 0,
+                "total_records": 0,
+                "daily_logs": 0,
+            }
+        )
         return {
             "saved_count": stats["saved_records"],
             "total_records": stats["total_records"],
             "daily_logs_count": stats["daily_logs"],
             "disclaimer": MEDICAL_DISCLAIMER,
             "current_user": active_user,
+            "require_auth": auth_required,
         }
 
     @app.get("/login", response_class=HTMLResponse)
@@ -356,7 +374,7 @@ def create_app(
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request) -> HTMLResponse:
         user = _current_user(request)
-        if user is None:
+        if user is None and auth_required:
             return _login_redirect(request)
         svc = _svc()
         symptoms_info = svc.get_available_symptoms()
@@ -370,9 +388,9 @@ def create_app(
                 "vocabulary": symptoms_info["vocabulary"],
                 "error_message": None,
                 "submitted_symptoms": "",
-                "submitted_name": user["full_name"],
+                "submitted_name": user["full_name"] if user else "",
                 "submitted_age": "",
-                "submitted_email": user["email"],
+                "submitted_email": user["email"] if user else "",
                 "selected_duration": "",
                 "selected_severity": "",
             },
@@ -381,13 +399,14 @@ def create_app(
     @app.get("/results", response_class=HTMLResponse)
     async def results_page(request: Request, id: Optional[str] = None) -> HTMLResponse:
         user = _current_user(request)
-        if user is None:
+        if user is None and auth_required:
             return _login_redirect(request)
         svc = _svc()
         if not id:
             return RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
 
-        record = svc.get_prediction(id, user_id=user["user_id"])
+        uid = user["user_id"] if user else None
+        record = svc.get_prediction(id, user_id=uid)
         if record is None:
             return RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
 
@@ -412,7 +431,7 @@ def create_app(
         severity: str = Form(default=""),
     ) -> HTMLResponse:
         user = _current_user(request)
-        if user is None:
+        if user is None and auth_required:
             return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
         svc = _svc()
         symptoms_info = svc.get_available_symptoms()
@@ -429,12 +448,12 @@ def create_app(
         try:
             record = svc.predict_conditions(
                 symptoms=symptoms,
-                patient_name=patient_name or user["full_name"],
+                patient_name=patient_name or (user["full_name"] if user else None),
                 patient_age=patient_age if patient_age.strip() else None,
-                patient_email=patient_email or user["email"],
+                patient_email=patient_email or (user["email"] if user else None),
                 duration=duration or None,
                 severity=severity or None,
-                user_id=user["user_id"],
+                user_id=user["user_id"] if user else None,
             )
         except InputValidationError as exc:
             return templates.TemplateResponse(
@@ -464,10 +483,10 @@ def create_app(
     @app.get("/saved", response_class=HTMLResponse)
     async def saved_page(request: Request) -> HTMLResponse:
         user = _current_user(request)
-        if user is None:
+        if user is None and auth_required:
             return _login_redirect(request)
         svc = _svc()
-        uid = user["user_id"]
+        uid = user["user_id"] if user else None
         records = svc.list_saved_results(user_id=uid, limit=DEFAULT_PAGE_SIZE, offset=0)
         total_saved = svc.count_saved_results(user_id=uid)
         return templates.TemplateResponse(
@@ -489,10 +508,10 @@ def create_app(
         saved_only: bool = False,
     ) -> HTMLResponse:
         user = _current_user(request)
-        if user is None:
+        if user is None and auth_required:
             return _login_redirect(request)
         svc = _svc()
-        uid = user["user_id"]
+        uid = user["user_id"] if user else None
         safe_q = q.strip()[:120]
         records = svc.list_all_records(
             search=safe_q,
@@ -519,10 +538,10 @@ def create_app(
     @app.get("/tracker", response_class=HTMLResponse)
     async def tracker_page(request: Request, patient_name: str = "") -> HTMLResponse:
         user = _current_user(request)
-        if user is None:
+        if user is None and auth_required:
             return _login_redirect(request)
         svc = _svc()
-        uid = user["user_id"]
+        uid = user["user_id"] if user else None
         safe_name = patient_name.strip()[:120]
         symptoms_info = svc.get_available_symptoms()
         logs = svc.list_daily_logs(
@@ -547,7 +566,7 @@ def create_app(
                 "has_more": len(logs) < total_logs,
                 "next_offset": len(logs),
                 "progress": progress,
-                "filter_name": safe_name or user["full_name"],
+                "filter_name": safe_name or (user["full_name"] if user else ""),
             },
         )
 
@@ -558,9 +577,9 @@ def create_app(
         limit: int = DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> dict:
-        user = _require_api_user(request)
+        user = _resolve_api_user(request)
         svc = _svc()
-        uid = user["user_id"]
+        uid = user["user_id"] if user else None
         safe_name = patient_name.strip()[:120]
         safe_limit = max(1, min(100, limit))
         safe_offset = max(0, offset)
@@ -578,12 +597,13 @@ def create_app(
 
     @app.post("/api/tracker", response_model=DailyLogResponse, status_code=status.HTTP_201_CREATED)
     async def api_create_tracker_entry(request: Request, payload: DailyLogRequest) -> JSONResponse:
-        user = _require_api_user(request)
+        user = _resolve_api_user(request)
         svc = _svc()
+        uid = user["user_id"] if user else None
         try:
             entry = svc.log_daily_entry(
                 entry_date=payload.entry_date,
-                patient_name=payload.patient_name or user["full_name"],
+                patient_name=payload.patient_name or (user["full_name"] if user else None),
                 diet_quality=payload.diet_quality,
                 meals_summary=payload.meals_summary,
                 water_glasses=payload.water_glasses,
@@ -593,7 +613,7 @@ def create_app(
                 sleep_hours=payload.sleep_hours,
                 no_symptoms=payload.no_symptoms,
                 symptoms=payload.symptoms,
-                user_id=user["user_id"],
+                user_id=uid,
             )
             return JSONResponse(status_code=status.HTTP_201_CREATED, content=entry)
         except InputValidationError as exc:
@@ -614,12 +634,13 @@ def create_app(
 
     @app.post("/api/tracker/feed-all")
     async def api_feed_daily_logs(request: Request, patient_name: str = "") -> JSONResponse:
-        user = _require_api_user(request)
+        user = _resolve_api_user(request)
         svc = _svc()
+        uid = user["user_id"] if user else None
         try:
             result = svc.feed_daily_logs_to_model(
                 patient_name=patient_name.strip()[:120],
-                user_id=user["user_id"],
+                user_id=uid,
             )
             return JSONResponse(status_code=status.HTTP_200_OK, content=result)
         except PredictionUnavailableError:
@@ -630,8 +651,9 @@ def create_app(
 
     @app.get("/api/tracker/export.csv")
     async def api_export_tracker_csv(request: Request) -> PlainTextResponse:
-        user = _require_api_user(request)
-        csv_content = _svc().export_daily_logs_csv(user_id=user["user_id"])
+        user = _resolve_api_user(request)
+        uid = user["user_id"] if user else None
+        csv_content = _svc().export_daily_logs_csv(user_id=uid)
         headers = {
             "Content-Disposition": 'attachment; filename="healthtrack-daily-logs.csv"'
         }
@@ -639,13 +661,14 @@ def create_app(
 
     @app.delete("/api/tracker/{log_id}")
     async def api_delete_tracker_entry(request: Request, log_id: int) -> dict:
-        user = _require_api_user(request)
+        user = _resolve_api_user(request)
+        uid = user["user_id"] if user else None
         if log_id < 1:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Log ID must be a positive integer.",
             )
-        deleted = _svc().delete_daily_log(log_id, user_id=user["user_id"])
+        deleted = _svc().delete_daily_log(log_id, user_id=uid)
         if not deleted:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -655,17 +678,18 @@ def create_app(
 
     @app.post("/api/predict", response_model=PredictResponse)
     async def api_predict(request: Request, payload: PredictRequest) -> JSONResponse:
-        user = _require_api_user(request)
+        user = _resolve_api_user(request)
         svc = _svc()
+        uid = user["user_id"] if user else None
         try:
             record = svc.predict_conditions(
                 symptoms=payload.symptoms,
-                patient_name=payload.patient_name or user["full_name"],
+                patient_name=payload.patient_name or (user["full_name"] if user else None),
                 patient_age=payload.patient_age,
-                patient_email=payload.patient_email or user["email"],
+                patient_email=payload.patient_email or (user["email"] if user else None),
                 duration=payload.duration,
                 severity=payload.severity,
-                user_id=user["user_id"],
+                user_id=uid,
             )
             return JSONResponse(status_code=status.HTTP_200_OK, content=record)
         except InputValidationError as exc:
@@ -686,12 +710,12 @@ def create_app(
 
     @app.get("/api/symptoms")
     async def api_symptoms(request: Request) -> dict:
-        _require_api_user(request)
+        _resolve_api_user(request)
         return _svc().get_available_symptoms()
 
     @app.get("/api/model-info")
     async def api_model_info(request: Request) -> dict:
-        _require_api_user(request)
+        _resolve_api_user(request)
         svc = _svc()
         return {
             "model_loaded": svc.is_model_ready(),
@@ -706,9 +730,9 @@ def create_app(
         limit: int = DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> dict:
-        user = _require_api_user(request)
+        user = _resolve_api_user(request)
         svc = _svc()
-        uid = user["user_id"]
+        uid = user["user_id"] if user else None
         safe_q = q.strip()[:120]
         safe_limit = max(1, min(100, limit))
         safe_offset = max(0, offset)
@@ -727,13 +751,14 @@ def create_app(
 
     @app.delete("/api/records/{record_id}")
     async def api_delete_record(request: Request, record_id: int) -> dict:
-        user = _require_api_user(request)
+        user = _resolve_api_user(request)
+        uid = user["user_id"] if user else None
         if record_id < 1:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Record ID must be a positive integer.",
             )
-        deleted = _svc().delete_database_record(record_id, user_id=user["user_id"])
+        deleted = _svc().delete_database_record(record_id, user_id=uid)
         if not deleted:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -743,8 +768,9 @@ def create_app(
 
     @app.get("/api/records/export.csv")
     async def api_export_records_csv(request: Request) -> PlainTextResponse:
-        user = _require_api_user(request)
-        csv_content = _svc().export_records_csv(user_id=user["user_id"])
+        user = _resolve_api_user(request)
+        uid = user["user_id"] if user else None
+        csv_content = _svc().export_records_csv(user_id=uid)
         headers = {
             "Content-Disposition": 'attachment; filename="healthtrack-user-symptoms-db.csv"'
         }
@@ -756,9 +782,9 @@ def create_app(
         limit: int = DEFAULT_PAGE_SIZE,
         offset: int = 0,
     ) -> dict:
-        user = _require_api_user(request)
+        user = _resolve_api_user(request)
         svc = _svc()
-        uid = user["user_id"]
+        uid = user["user_id"] if user else None
         safe_limit = max(1, min(100, limit))
         safe_offset = max(0, offset)
         records = svc.list_saved_results(user_id=uid, limit=safe_limit, offset=safe_offset)
@@ -767,12 +793,13 @@ def create_app(
 
     @app.post("/api/saved", response_model=SavedResultRecord, status_code=status.HTTP_201_CREATED)
     async def api_save_result(request: Request, payload: SaveResultRequest) -> JSONResponse:
-        user = _require_api_user(request)
+        user = _resolve_api_user(request)
+        uid = user["user_id"] if user else None
         try:
             saved = _svc().save_result(
                 prediction_id=payload.prediction_id,
                 patient_note=payload.patient_note or "",
-                user_id=user["user_id"],
+                user_id=uid,
             )
             return JSONResponse(status_code=status.HTTP_201_CREATED, content=saved)
         except InputValidationError as exc:
@@ -788,8 +815,9 @@ def create_app(
 
     @app.delete("/api/saved/{saved_id}")
     async def api_delete_saved(request: Request, saved_id: str) -> dict:
-        user = _require_api_user(request)
-        deleted = _svc().delete_saved_result(saved_id, user_id=user["user_id"])
+        user = _resolve_api_user(request)
+        uid = user["user_id"] if user else None
+        deleted = _svc().delete_saved_result(saved_id, user_id=uid)
         if not deleted:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -799,8 +827,9 @@ def create_app(
 
     @app.get("/api/export/{prediction_id}")
     async def api_export_report(request: Request, prediction_id: str) -> PlainTextResponse:
-        user = _require_api_user(request)
-        report = _svc().format_text_report(prediction_id, user_id=user["user_id"])
+        user = _resolve_api_user(request)
+        uid = user["user_id"] if user else None
+        report = _svc().format_text_report(prediction_id, user_id=uid)
         if report is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

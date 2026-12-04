@@ -332,13 +332,27 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         after = await self.client.get("/api/tracker")
         self.assertEqual(len(after.json()["items"]), 1)
 
-    async def test_all_pages_and_apis_require_jwt_auth(self) -> None:
+    async def test_default_open_access_and_optional_strict_auth_mode(self) -> None:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.app),
             base_url="http://testserver",
         ) as anon_client:
-            for path in ["/", "/results?id=a1b2c3d4e5f6", "/tracker", "/saved", "/database"]:
+            for path in ["/", "/tracker", "/saved", "/database"]:
                 resp = await anon_client.get(path, follow_redirects=False)
+                self.assertEqual(resp.status_code, 200, f"Expected direct access for {path}")
+
+            pred = await anon_client.post("/api/predict", json={"symptoms": "high fever, cough"})
+            self.assertEqual(pred.status_code, 200)
+            res_page = await anon_client.get(f"/results?id={pred.json()['prediction_id']}")
+            self.assertEqual(res_page.status_code, 200)
+
+        strict_app = create_app(service=self.service, require_auth=True)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=strict_app),
+            base_url="http://testserver",
+        ) as strict_anon:
+            for path in ["/", "/results?id=a1b2c3d4e5f6", "/tracker", "/saved", "/database"]:
+                resp = await strict_anon.get(path, follow_redirects=False)
                 self.assertEqual(resp.status_code, 302, f"Expected redirect for {path}")
                 self.assertIn("/login?next=", resp.headers.get("location", ""))
 
@@ -353,9 +367,9 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
                 ("POST", "/api/saved"),
             ]:
                 if method == "GET":
-                    api_resp = await anon_client.get(endpoint)
+                    api_resp = await strict_anon.get(endpoint)
                 else:
-                    api_resp = await anon_client.post(endpoint, json={})
+                    api_resp = await strict_anon.post(endpoint, json={})
                 self.assertEqual(api_resp.status_code, 401, f"Expected 401 for {method} {endpoint}")
 
     async def test_lazy_ml_model_loading_and_paginated_endpoints(self) -> None:

@@ -17,7 +17,7 @@
         </span>
       </a>
       <nav class="site-nav" aria-label="Primary Navigation">
-        {% if current_user %}
+        {% if current_user or not require_auth %}
         <a href="/" class="nav-link {% if request.url.path == '/' %}active{% endif %}">Symptom Checker</a>
         <a href="/tracker" class="nav-link {% if request.url.path == '/tracker' %}active{% endif %}">
           Daily Tracker
@@ -31,6 +31,8 @@
           Database
           <span class="badge-count badge-muted" id="nav-total-count">{{ total_records | default(0) }}</span>
         </a>
+        {% endif %}
+        {% if current_user %}
         <span class="nav-user-chip" id="nav-user-name">{{ current_user.full_name }}</span>
         <button type="button" id="logout-btn" class="btn btn-secondary btn-sm">Sign Out</button>
         {% else %}

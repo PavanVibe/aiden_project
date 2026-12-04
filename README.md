@@ -120,7 +120,7 @@ Or launch with `uvicorn`:
 uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open **http://127.0.0.1:8000** in your browser.
+Open **http://127.0.0.1:8000** in your browser. Pages work directly without signing in by default; set `HEALTHTRACK_REQUIRE_AUTH=true` to enforce the `/login` authentication wall.
 
 ---
 
@@ -129,7 +129,7 @@ Open **http://127.0.0.1:8000** in your browser.
 1. **Check Symptoms (`/`):** Type symptoms into the form (or click quick-add symptom chips), optionally add context (`duration`, `severity`) and patient details, and click **Analyze Symptoms**. Submitting an empty form displays `Please enter at least one symptom`.
 2. **Review & Save Results (`/results`):** View the top 5 predicted health conditions with confidence scores, matching symptoms, descriptions, and pre-visit guidance. Add optional doctor-visit notes and click **Save Results**, **Download Report (.txt)**, or **Print Summary**.
 3. **Track Daily Habits (`/tracker`):** Record daily food habits, physical activity, sleep, and symptoms to feed each day to the model and monitor wellness trends on the progress charts.
-4. **Manage History & Accounts (`/saved`, `/database`, `/login`):** Review saved assessments, search or export all SQLite records, or sign in via the rate-limited `/login` page.
+4. **Manage History & Optional Accounts (`/saved`, `/database`, `/login`):** Review saved assessments, search or export all SQLite records, or optionally sign in via the rate-limited `/login` page (open access by default; set `HEALTHTRACK_REQUIRE_AUTH=true` to require login).
 
 ---
 
@@ -251,8 +251,8 @@ python -m unittest discover -s tests -v
 3. **Hybrid SSR + Progressive JSON Architecture (`backend/main.py`, `frontend/`):**
    - *Decision:* FastAPI + Jinja2 templates work both with plain HTML `POST /results` and via client-side `authFetch` calls to `/api/*`, with dynamic `import()` code splitting (`tracker.js`, `lazy_lists.js`) and `IntersectionObserver` pagination.
    - *Trade-off:* Slightly more template/JS coordination than a pure SPA, in exchange for zero frontend build step and instant server rendering.
-4. **Dual-Layer Validation & Authentication (`backend/validators.py`, `backend/auth.py`, `backend/rate_limiter.py`):**
-   - *Decision:* Paired client-side Zod schemas (`frontend/static/js/auth.js`) and form guards (`app.js`) with server-side Pydantic + `validators.py` gates, `bcrypt` password hashing, HS256 JWT access/refresh tokens (`PyJWT`), SQLite token revocation, and an in-memory sliding-window rate limiter (`5 req / 60s`).
+4. **Dual-Layer Validation & Optional Authentication (`backend/validators.py`, `backend/auth.py`, `backend/rate_limiter.py`):**
+   - *Decision:* Paired client-side Zod schemas (`frontend/static/js/auth.js`) and form guards (`app.js`) with server-side Pydantic + `validators.py` gates, `bcrypt` password hashing, HS256 JWT access/refresh tokens (`PyJWT`), SQLite token revocation, and an in-memory sliding-window rate limiter (`5 req / 60s`). Auth enforcement is disabled by default (`HEALTHTRACK_REQUIRE_AUTH=false`) so evaluators can open `/` directly, and can be toggled on with `HEALTHTRACK_REQUIRE_AUTH=true`.
    - *Trade-off:* In-memory rate limiting resets on server restart and is single-process; for multi-instance horizontal scaling, it would be backed by Redis.
 5. **SQLite Relational Storage (`backend/database.py`):**
    - *Decision:* Stored symptom submissions (`user_symptom_records`), daily lifestyle logs (`daily_health_logs`), user accounts (`users`), and revoked JTIs (`revoked_tokens`) in SQLite with explicit connection closing and `PRAGMA table_info` migrations.

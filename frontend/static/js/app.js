@@ -333,7 +333,7 @@ function initLogoutButton() {
       await authFetch("/api/auth/logout", { method: "POST" });
     } finally {
       clearAuthTokens();
-      window.location.href = "/login";
+      window.location.href = "/";
     }
   });
 }
