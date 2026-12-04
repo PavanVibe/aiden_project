@@ -316,6 +316,19 @@
       </tbody>
     </table>
   </div>
+  {% if has_more %}
+  <div class="lazy-load-footer" id="daily-logs-sentinel">
+    <button
+      type="button"
+      id="load-more-logs-btn"
+      class="btn btn-secondary"
+      data-has-more="true"
+      data-next-offset="{{ next_offset }}"
+    >
+      Load More Logs
+    </button>
+  </div>
+  {% endif %}
 </section>
 {% endif %}
 

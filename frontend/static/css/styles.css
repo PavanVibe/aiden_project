@@ -1009,6 +1009,12 @@ h2 {
   margin: 0;
 }
 
+.lazy-load-footer {
+  display: flex;
+  justify-content: center;
+  padding-top: 1.1rem;
+}
+
 @media (max-width: 720px) {
   .form-row,
   .form-row-3,

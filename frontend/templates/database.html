@@ -131,6 +131,21 @@
       </tbody>
     </table>
   </div>
+  {% if has_more %}
+  <div class="lazy-load-footer" id="records-sentinel">
+    <button
+      type="button"
+      id="load-more-records-btn"
+      class="btn btn-secondary"
+      data-has-more="true"
+      data-next-offset="{{ next_offset }}"
+      data-query="{{ search_query }}"
+      data-saved-only="{{ 'true' if saved_only else 'false' }}"
+    >
+      Load More Records
+    </button>
+  </div>
+  {% endif %}
   {% endif %}
 </section>
 {% endblock %}

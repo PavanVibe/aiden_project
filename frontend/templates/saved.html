@@ -51,6 +51,19 @@
     </article>
     {% endfor %}
   </div>
+  {% if has_more %}
+  <div class="lazy-load-footer" id="saved-sentinel">
+    <button
+      type="button"
+      id="load-more-saved-btn"
+      class="btn btn-secondary"
+      data-has-more="true"
+      data-next-offset="{{ next_offset }}"
+    >
+      Load More Assessments
+    </button>
+  </div>
+  {% endif %}
   {% endif %}
 </section>
 {% endblock %}

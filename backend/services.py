@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import logging
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -97,6 +98,7 @@ class SymptomService:
         conditions_path: Path = DEFAULT_CONDITIONS_PATH,
         db_path: Optional[Path] = None,
         jwt_secret: Optional[str] = None,
+        lazy_load: bool = True,
     ):
         self.model_path = Path(model_path)
         self.dataset_path = Path(dataset_path)
@@ -104,51 +106,88 @@ class SymptomService:
         self.conditions_path = Path(conditions_path)
         self.db = SymptomDatabase(db_path or DEFAULT_DB_PATH)
         self.tokens = TokenManager(secret=jwt_secret)
+        self._load_lock = threading.Lock()
+        self._model_loaded = False
+        self._metadata_loaded = False
+        self._eval_loaded = False
         self.model: Optional[SymptomNaiveBayesClassifier] = None
         self.condition_metadata: dict[str, dict[str, Any]] = {}
         self.evaluation_report: dict[str, Any] = {}
-        self._load_resources()
+        if not lazy_load:
+            self._ensure_metadata_loaded()
+            self._ensure_evaluation_loaded()
+            self._ensure_model_loaded()
 
-    def _load_resources(self) -> None:
-        try:
-            if self.conditions_path.exists():
-                self.condition_metadata = json.loads(
-                    self.conditions_path.read_text(encoding="utf-8")
-                )
-            elif self.dataset_path.suffix.lower() == ".csv" and self.dataset_path.exists():
-                self.condition_metadata = load_kaggle_condition_metadata(self.dataset_path.parent)
-            elif self.dataset_path.suffix.lower() == ".json" and self.dataset_path.exists():
-                dataset = json.loads(self.dataset_path.read_text(encoding="utf-8"))
-                self.condition_metadata = {
-                    item["name"]: item for item in dataset.get("conditions", [])
-                }
-        except Exception as exc:  # pragma: no cover
-            logger.exception("Failed to load condition metadata: %s", exc)
-            self.condition_metadata = {}
+    def _ensure_metadata_loaded(self) -> None:
+        if self._metadata_loaded:
+            return
+        with self._load_lock:
+            if self._metadata_loaded:
+                return
+            try:
+                if self.conditions_path.exists():
+                    self.condition_metadata = json.loads(
+                        self.conditions_path.read_text(encoding="utf-8")
+                    )
+                elif self.dataset_path.suffix.lower() == ".csv" and self.dataset_path.exists():
+                    self.condition_metadata = load_kaggle_condition_metadata(self.dataset_path.parent)
+                elif self.dataset_path.suffix.lower() == ".json" and self.dataset_path.exists():
+                    dataset = json.loads(self.dataset_path.read_text(encoding="utf-8"))
+                    self.condition_metadata = {
+                        item["name"]: item for item in dataset.get("conditions", [])
+                    }
+            except Exception as exc:  # pragma: no cover
+                logger.exception("Failed to load condition metadata: %s", exc)
+                self.condition_metadata = {}
+            self._metadata_loaded = True
 
-        try:
-            if self.eval_path.exists():
-                self.evaluation_report = json.loads(self.eval_path.read_text(encoding="utf-8"))
-        except Exception as exc:  # pragma: no cover
-            logger.exception("Failed to load evaluation report: %s", exc)
-            self.evaluation_report = {}
+    def _ensure_evaluation_loaded(self) -> None:
+        if self._eval_loaded:
+            return
+        with self._load_lock:
+            if self._eval_loaded:
+                return
+            try:
+                if self.eval_path.exists():
+                    self.evaluation_report = json.loads(self.eval_path.read_text(encoding="utf-8"))
+            except Exception as exc:  # pragma: no cover
+                logger.exception("Failed to load evaluation report: %s", exc)
+                self.evaluation_report = {}
+            self._eval_loaded = True
 
-        try:
-            if self.model_path.exists():
-                self.model = SymptomNaiveBayesClassifier.load(self.model_path)
-            else:
-                logger.warning("Model artifact missing at %s", self.model_path)
+    def _ensure_model_loaded(self) -> Optional[SymptomNaiveBayesClassifier]:
+        if self._model_loaded:
+            return self.model
+        with self._load_lock:
+            if self._model_loaded:
+                return self.model
+            try:
+                if self.model_path.exists():
+                    self.model = SymptomNaiveBayesClassifier.load(self.model_path)
+                else:
+                    logger.warning("Model artifact missing at %s", self.model_path)
+                    self.model = None
+            except Exception as exc:
+                logger.exception("Failed to load ML model artifact: %s", exc)
                 self.model = None
-        except Exception as exc:
-            logger.exception("Failed to load ML model artifact: %s", exc)
-            self.model = None
+            self._model_loaded = True
+            return self.model
+
+    def get_evaluation_report(self) -> dict[str, Any]:
+        self._ensure_evaluation_loaded()
+        return self.evaluation_report
+
+    def is_model_ready(self) -> bool:
+        model = self._ensure_model_loaded()
+        return model is not None and model.is_fitted
 
     @staticmethod
     def normalize_raw_symptoms(symptoms: Union[str, list[str], None]) -> tuple[Union[str, list[str]], str]:
         return validate_symptoms(symptoms)
 
     def get_available_symptoms(self) -> dict[str, Any]:
-        vocab = list(self.model.vectorizer.vocabulary) if self.model else []
+        model = self._ensure_model_loaded()
+        vocab = list(model.vectorizer.vocabulary) if model else []
         featured = [s for s in FEATURED_SYMPTOMS if not vocab or s in vocab]
         return {
             "featured": featured,
@@ -164,6 +203,7 @@ class SymptomService:
         duration: Optional[str] = None,
         severity: Optional[str] = None,
         top_k: int = 5,
+        user_id: Optional[str] = None,
     ) -> dict[str, Any]:
         model_input, raw_display = self.normalize_raw_symptoms(symptoms)
         clean_name = validate_patient_name(patient_name)
@@ -172,11 +212,12 @@ class SymptomService:
         clean_duration = validate_duration(duration)
         clean_severity = validate_severity(severity)
 
-        if self.model is None or not self.model.is_fitted:
+        model = self._ensure_model_loaded()
+        if model is None or not model.is_fitted:
             raise PredictionUnavailableError(PREDICTION_ERROR)
 
         try:
-            raw_result = self.model.predict(model_input, top_k=top_k)
+            raw_result = model.predict(model_input, top_k=top_k)
         except PredictionUnavailableError:
             raise
         except Exception as exc:
@@ -191,6 +232,7 @@ class SymptomService:
 
         prediction_id = uuid.uuid4().hex[:12]
         record = {
+            "user_id": user_id or "",
             "prediction_id": prediction_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "patient_name": clean_name,
@@ -209,17 +251,24 @@ class SymptomService:
         stored["disclaimer"] = MEDICAL_DISCLAIMER
         return stored
 
-    def get_prediction(self, prediction_id: str) -> Optional[dict[str, Any]]:
+    def get_prediction(
+        self, prediction_id: str, user_id: Optional[str] = None
+    ) -> Optional[dict[str, Any]]:
         if not is_valid_prediction_id(prediction_id):
             return None
-        record = self.db.get_by_prediction_id(prediction_id)
+        record = self.db.get_by_prediction_id(prediction_id, user_id=user_id)
         if record is None:
             return None
         record["unrecognized_inputs"] = []
         record["disclaimer"] = MEDICAL_DISCLAIMER
         return record
 
-    def save_result(self, prediction_id: str, patient_note: str = "") -> dict[str, Any]:
+    def save_result(
+        self,
+        prediction_id: str,
+        patient_note: str = "",
+        user_id: Optional[str] = None,
+    ) -> dict[str, Any]:
         if not is_valid_prediction_id(prediction_id):
             raise KeyError("Prediction session not found.")
         clean_note = validate_patient_note(patient_note)
@@ -228,6 +277,7 @@ class SymptomService:
             prediction_id=prediction_id,
             saved_at=saved_at,
             patient_note=clean_note,
+            user_id=user_id,
         )
         if updated is None:
             raise KeyError("Prediction session not found.")
@@ -238,24 +288,58 @@ class SymptomService:
             "saved_at": updated["saved_at"] or saved_at,
         }
 
-    def list_saved_results(self) -> list[dict[str, Any]]:
-        rows = self.db.list_all(saved_only=True)
+    def list_saved_results(
+        self,
+        user_id: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        rows = self.db.list_all(
+            saved_only=True,
+            user_id=user_id,
+            limit=limit,
+            offset=offset,
+        )
         return [{**row, "saved_id": row["prediction_id"]} for row in rows]
 
-    def delete_saved_result(self, saved_id: str) -> bool:
-        return self.db.unsave_record(saved_id)
+    def count_saved_results(self, user_id: Optional[str] = None) -> int:
+        return self.db.count_records(saved_only=True, user_id=user_id)
 
-    def list_all_records(self, search: str = "", saved_only: bool = False) -> list[dict[str, Any]]:
-        return self.db.list_all(search=search, saved_only=saved_only)
+    def delete_saved_result(self, saved_id: str, user_id: Optional[str] = None) -> bool:
+        return self.db.unsave_record(saved_id, user_id=user_id)
 
-    def delete_database_record(self, record_id: int) -> bool:
-        return self.db.delete_record(record_id)
+    def list_all_records(
+        self,
+        search: str = "",
+        saved_only: bool = False,
+        user_id: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        return self.db.list_all(
+            search=search,
+            saved_only=saved_only,
+            user_id=user_id,
+            limit=limit,
+            offset=offset,
+        )
 
-    def get_database_stats(self) -> dict[str, int]:
-        return self.db.get_stats()
+    def count_all_records(
+        self,
+        search: str = "",
+        saved_only: bool = False,
+        user_id: Optional[str] = None,
+    ) -> int:
+        return self.db.count_records(search=search, saved_only=saved_only, user_id=user_id)
 
-    def export_records_csv(self) -> str:
-        records = self.db.list_all()
+    def delete_database_record(self, record_id: int, user_id: Optional[str] = None) -> bool:
+        return self.db.delete_record(record_id, user_id=user_id)
+
+    def get_database_stats(self, user_id: Optional[str] = None) -> dict[str, int]:
+        return self.db.get_stats(user_id=user_id)
+
+    def export_records_csv(self, user_id: Optional[str] = None) -> str:
+        records = self.db.list_all(user_id=user_id)
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow(
@@ -298,6 +382,7 @@ class SymptomService:
         return output.getvalue()
 
     def _enrich_predictions(self, predictions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        self._ensure_metadata_loaded()
         enriched: list[dict[str, Any]] = []
         for item in predictions:
             meta = self.condition_metadata.get(item["condition"], {})
@@ -368,11 +453,12 @@ class SymptomService:
             return "None reported", [], "No Symptoms Reported", 100.0, []
 
         model_input, raw_display = self.normalize_raw_symptoms(symptoms)
-        if self.model is None or not self.model.is_fitted:
+        model = self._ensure_model_loaded()
+        if model is None or not model.is_fitted:
             raise PredictionUnavailableError(PREDICTION_ERROR)
 
         try:
-            raw_result = self.model.predict(model_input, top_k=5)
+            raw_result = model.predict(model_input, top_k=5)
         except PredictionUnavailableError:
             raise
         except Exception as exc:
@@ -400,6 +486,7 @@ class SymptomService:
         sleep_hours: Union[float, int, str, None],
         no_symptoms: bool,
         symptoms: Union[str, list[str], None],
+        user_id: Optional[str] = None,
     ) -> dict[str, Any]:
         clean_date = validate_entry_date(entry_date)
         clean_name = validate_patient_name(patient_name)
@@ -425,6 +512,7 @@ class SymptomService:
         )
 
         entry = {
+            "user_id": user_id or "",
             "log_id": uuid.uuid4().hex[:12],
             "entry_date": clean_date,
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -446,11 +534,14 @@ class SymptomService:
         }
         return self.db.insert_daily_log(entry)
 
-    def feed_daily_logs_to_model(self, patient_name: str = "") -> dict[str, Any]:
-        if self.model is None or not self.model.is_fitted:
+    def feed_daily_logs_to_model(
+        self, patient_name: str = "", user_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        model = self._ensure_model_loaded()
+        if model is None or not model.is_fitted:
             raise PredictionUnavailableError(PREDICTION_ERROR)
 
-        logs = self.db.list_daily_logs(patient_name=patient_name, ascending=True)
+        logs = self.db.list_daily_logs(patient_name=patient_name, ascending=True, user_id=user_id)
         updated_count = 0
         for log in logs:
             raw_sym, matched_sym, top_cond, top_conf, predictions = self._run_model_for_daily_symptoms(
@@ -477,17 +568,34 @@ class SymptomService:
 
         return {
             "evaluated_logs": updated_count,
-            "progress": self.get_tracker_progress(patient_name=patient_name),
+            "progress": self.get_tracker_progress(patient_name=patient_name, user_id=user_id),
         }
 
-    def list_daily_logs(self, patient_name: str = "") -> list[dict[str, Any]]:
-        return self.db.list_daily_logs(patient_name=patient_name, ascending=False)
+    def list_daily_logs(
+        self,
+        patient_name: str = "",
+        user_id: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        return self.db.list_daily_logs(
+            patient_name=patient_name,
+            ascending=False,
+            user_id=user_id,
+            limit=limit,
+            offset=offset,
+        )
 
-    def delete_daily_log(self, log_id_int: int) -> bool:
-        return self.db.delete_daily_log(log_id_int)
+    def count_daily_logs(self, patient_name: str = "", user_id: Optional[str] = None) -> int:
+        return self.db.count_daily_logs(patient_name=patient_name, user_id=user_id)
 
-    def get_tracker_progress(self, patient_name: str = "") -> dict[str, Any]:
-        logs = self.db.list_daily_logs(patient_name=patient_name, ascending=True)
+    def delete_daily_log(self, log_id_int: int, user_id: Optional[str] = None) -> bool:
+        return self.db.delete_daily_log(log_id_int, user_id=user_id)
+
+    def get_tracker_progress(
+        self, patient_name: str = "", user_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        logs = self.db.list_daily_logs(patient_name=patient_name, ascending=True, user_id=user_id)
         total = len(logs)
         if total == 0:
             return {
@@ -579,8 +687,8 @@ class SymptomService:
             "series": series,
         }
 
-    def export_daily_logs_csv(self) -> str:
-        logs = self.db.list_daily_logs(ascending=False)
+    def export_daily_logs_csv(self, user_id: Optional[str] = None) -> str:
+        logs = self.db.list_daily_logs(ascending=False, user_id=user_id)
         output = io.StringIO()
         writer = csv.writer(output)
         writer.writerow(
@@ -626,8 +734,10 @@ class SymptomService:
             )
         return output.getvalue()
 
-    def format_text_report(self, prediction_id: str) -> Optional[str]:
-        record = self.get_prediction(prediction_id)
+    def format_text_report(
+        self, prediction_id: str, user_id: Optional[str] = None
+    ) -> Optional[str]:
+        record = self.get_prediction(prediction_id, user_id=user_id)
         if record is None:
             return None
 

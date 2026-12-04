@@ -1,4 +1,5 @@
 import { z } from "/static/vendor/zod/index.js";
+import { setAuthTokens } from "/static/js/auth_client.js";
 
 const NAME_RE = /^[A-Za-z][A-Za-z\s'.-]{1,119}$/;
 
@@ -158,6 +159,9 @@ function initAuthPage() {
       });
     });
 
+  const authShell = document.querySelector(".auth-shell");
+  const nextUrl = authShell && authShell.dataset.nextUrl ? authShell.dataset.nextUrl : "/";
+
   loginForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     setBanner("none", "");
@@ -193,14 +197,10 @@ function initAuthPage() {
         return;
       }
 
-      try {
-        sessionStorage.setItem("healthtrack_access_token", data.access_token || "");
-      } catch (_err) {
-        // Ignore storage errors in restricted contexts.
-      }
+      setAuthTokens(data.access_token || "", data.refresh_token || "");
       setBanner("success", "Signed in successfully. Redirecting...");
       setTimeout(() => {
-        window.location.href = "/";
+        window.location.href = nextUrl;
       }, 400);
     } catch (_err) {
       setBanner("error", "Unable to reach authentication service right now.");
@@ -255,14 +255,10 @@ function initAuthPage() {
         return;
       }
 
-      try {
-        sessionStorage.setItem("healthtrack_access_token", data.access_token || "");
-      } catch (_err) {
-        // Ignore storage errors in restricted contexts.
-      }
+      setAuthTokens(data.access_token || "", data.refresh_token || "");
       setBanner("success", "Account created and signed in. Redirecting...");
       setTimeout(() => {
-        window.location.href = "/";
+        window.location.href = nextUrl;
       }, 400);
     } catch (_err) {
       setBanner("error", "Unable to reach authentication service right now.");

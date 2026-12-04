@@ -3,7 +3,7 @@
 {% block title %}HealthTrack AI — Sign In{% endblock %}
 
 {% block content %}
-<div class="auth-shell">
+<div class="auth-shell" data-next-url="{{ next_url | default('/') }}">
   <section class="card auth-card" aria-labelledby="auth-heading">
     <div class="auth-header">
       <div class="hero-badge">Secure Patient Access</div>

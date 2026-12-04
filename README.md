@@ -19,10 +19,14 @@
   - Pure-NumPy **Multinomial Naive Bayes** classifier (`SymptomNaiveBayesClassifier`) with smooth IDF weighting, Laplace smoothing (`alpha = 1.0`), and temperature-scaled probability calibration (`temperature = 2.6`).
   - Trained on the Kaggle **Disease Symptom Description Dataset** ([`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset)) covering **41 conditions**, **4,920 samples** (**304 unique profiles**), and **131 symptoms**.
   - Synonym normalization ([`ml/preprocessing.py`](ml/preprocessing.py)) maps everyday phrasing (e.g., `"fever"`, `"sore throat"`, `"burning urination"`) to canonical Kaggle symptom tokens.
-- **Authentication, Rate Limiting & Zod Validation (`/login`, `/api/auth/*`)**
+- **Authentication, Per-Page Token Protection & Rate Limiting (`/login`, `/api/auth/*`)**
+  - Every page (`/`, `/results`, `/tracker`, `/saved`, `/database`) and protected API endpoint requires a valid signed HS256 **JWT** token (`Authorization: Bearer <token>` via [`authFetch`](frontend/static/js/auth_client.js) + automatic refresh-token retry, or `HttpOnly` cookie on browser page loads). Unauthenticated page visits redirect to `/login?next=...` and unauthenticated API calls return `401`.
   - Sign-in and registration UI (`/login`) validated client-side with **Zod** ([`frontend/static/js/auth.js`](frontend/static/js/auth.js)) and server-side with Pydantic + [`backend/validators.py`](backend/validators.py).
-  - Passwords hashed with **bcrypt** (`bcrypt`, 12 rounds) and stored in SQLite (`users` table); sessions use signed HS256 **JWT** access & refresh tokens (`PyJWT`) with token revocation on sign-out (`revoked_tokens` table) and `HttpOnly` cookies.
+  - Passwords hashed with **bcrypt** (`bcrypt`, 12 rounds) and stored in SQLite (`users` table); token revocation on sign-out (`revoked_tokens` table).
   - Protected against brute-force attempts via a sliding-window **rate limiter** ([`backend/rate_limiter.py`](backend/rate_limiter.py), `5` requests / `60s` returning HTTP `429` with `Retry-After`).
+- **Lazy Loading (Backend & Frontend)**
+  - **Lazy ML Loading:** `SymptomService` defers loading `model.json`, `conditions.json`, and `evaluation.json` until the first prediction or model-info request.
+  - **Code-Split JS & Infinite Scroll:** Page-specific modules ([`tracker.js`](frontend/static/js/tracker.js), [`lazy_lists.js`](frontend/static/js/lazy_lists.js)) are dynamically `import()`ed only on `/tracker`, `/saved`, and `/database`; charts and paginated table rows (`limit`/`offset`) load lazily via `IntersectionObserver` + `authFetch`.
 - **Results, Saved History & SQLite Database (`/results`, `/saved`, `/database`)**
   - Displays the top 5 predicted conditions (always at least 3) with confidence scores, progress bars, matched symptoms, condition descriptions, and precautions.
   - Persists all assessments and daily logs in SQLite (`data/healthtrack.db`, tables `user_symptom_records` and `daily_health_logs` via [`backend/database.py`](backend/database.py)).
@@ -48,8 +52,11 @@ aiden_project/
 ├── frontend/
 │   ├── static/
 │   │   ├── css/styles.css   # Responsive UI stylesheet
-│   │   ├── js/app.js        # Client validation, chip picker, SVG charts, and API actions
+│   │   ├── js/app.js        # Core symptom form, authFetch wiring, and dynamic imports
 │   │   ├── js/auth.js       # Zod schema validation and login/registration handlers
+│   │   ├── js/auth_client.js # Bearer JWT storage and auto-refresh authFetch helper
+│   │   ├── js/lazy_lists.js # Lazy-loaded paginated list/table handler for /saved & /database
+│   │   ├── js/tracker.js    # Lazy-loaded tracker form, SVG charts, and pagination
 │   │   └── vendor/zod/      # Vendored Zod ESM runtime
 │   └── templates/
 │       ├── base.html        # Shared navigation and disclaimer footer

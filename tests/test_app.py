@@ -14,12 +14,25 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.db_file = Path(self.tmp_dir.name) / "test_healthtrack.db"
-        self.service = SymptomService(db_path=self.db_file)
+        self.service = SymptomService(
+            db_path=self.db_file,
+            jwt_secret="app-integration-test-jwt-secret-32-bytes!",
+        )
         self.app = create_app(service=self.service)
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.app),
             base_url="http://testserver",
         )
+        reg = await self.client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "Test Patient",
+                "email": "patient@example.com",
+                "password": "Password123",
+            },
+        )
+        self.token = reg.json()["access_token"]
+        self.client.headers["Authorization"] = f"Bearer {self.token}"
 
     async def asyncTearDown(self) -> None:
         await self.client.aclose()
@@ -108,13 +121,18 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         broken_service = SymptomService(
             model_path=Path(self.tmp_dir.name) / "missing_model.json",
             db_path=self.db_file,
+            jwt_secret="app-integration-test-jwt-secret-32-bytes!",
         )
         broken_app = create_app(service=broken_service)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=broken_app),
             base_url="http://testserver",
         ) as broken_client:
-            resp = await broken_client.post("/api/predict", json={"symptoms": "fever, cough"})
+            resp = await broken_client.post(
+                "/api/predict",
+                json={"symptoms": "fever, cough"},
+                headers={"Authorization": f"Bearer {self.token}"},
+            )
             self.assertEqual(resp.status_code, 503)
             self.assertEqual(resp.json()["error"], "Unable to predict conditions at this time")
 
@@ -313,6 +331,68 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(del_resp.status_code, 200)
         after = await self.client.get("/api/tracker")
         self.assertEqual(len(after.json()["items"]), 1)
+
+    async def test_all_pages_and_apis_require_jwt_auth(self) -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://testserver",
+        ) as anon_client:
+            for path in ["/", "/results?id=a1b2c3d4e5f6", "/tracker", "/saved", "/database"]:
+                resp = await anon_client.get(path, follow_redirects=False)
+                self.assertEqual(resp.status_code, 302, f"Expected redirect for {path}")
+                self.assertIn("/login?next=", resp.headers.get("location", ""))
+
+            for method, endpoint in [
+                ("GET", "/api/symptoms"),
+                ("GET", "/api/model-info"),
+                ("GET", "/api/records"),
+                ("GET", "/api/saved"),
+                ("GET", "/api/tracker"),
+                ("POST", "/api/predict"),
+                ("POST", "/api/tracker"),
+                ("POST", "/api/saved"),
+            ]:
+                if method == "GET":
+                    api_resp = await anon_client.get(endpoint)
+                else:
+                    api_resp = await anon_client.post(endpoint, json={})
+                self.assertEqual(api_resp.status_code, 401, f"Expected 401 for {method} {endpoint}")
+
+    async def test_lazy_ml_model_loading_and_paginated_endpoints(self) -> None:
+        lazy_service = SymptomService(
+            db_path=self.db_file,
+            jwt_secret="app-integration-test-jwt-secret-32-bytes!",
+        )
+        self.assertFalse(lazy_service._model_loaded)
+        lazy_app = create_app(service=lazy_service)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=lazy_app),
+            base_url="http://testserver",
+            headers={"Authorization": f"Bearer {self.token}"},
+        ) as lazy_client:
+            h1 = await lazy_client.get("/api/health")
+            self.assertEqual(h1.status_code, 200)
+            self.assertFalse(h1.json()["model_loaded"])
+
+            p1 = await lazy_client.post("/api/predict", json={"symptoms": "high fever, cough"})
+            self.assertEqual(p1.status_code, 200)
+            self.assertTrue(lazy_service._model_loaded)
+
+            p2 = await lazy_client.post("/api/predict", json={"symptoms": "headache, nausea"})
+            self.assertEqual(p2.status_code, 200)
+
+            page1 = await lazy_client.get("/api/records?limit=1&offset=0")
+            self.assertEqual(page1.status_code, 200)
+            d1 = page1.json()
+            self.assertEqual(d1["count"], 1)
+            self.assertEqual(d1["total"], 2)
+            self.assertTrue(d1["has_more"])
+            self.assertEqual(d1["next_offset"], 1)
+
+            page2 = await lazy_client.get("/api/records?limit=1&offset=1")
+            d2 = page2.json()
+            self.assertEqual(d2["count"], 1)
+            self.assertFalse(d2["has_more"])
 
 
 if __name__ == "__main__":
