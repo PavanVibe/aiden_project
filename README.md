@@ -1,32 +1,31 @@
-# HealthTrack AI — Symptom Assessment Web Application
+# HealthTrack AI
 
-**HealthTrack AI** is a prototype patient-facing web application built with **FastAPI**, **NumPy**, and responsive HTML/CSS/JavaScript. It allows patients to enter their symptoms before a healthcare appointment and receive ranked potential health conditions with confidence scores, pre-visit guidance, and options to save or export their results.
+**HealthTrack AI** is a full-stack web application built with **FastAPI**, **SQLite**, **NumPy**, and responsive HTML/CSS/JavaScript. Patients can enter their symptoms to view ranked potential health conditions with confidence scores before a healthcare appointment, log daily food habits, physical activity, and symptoms to track progress, and save or export reports.
 
-> **Medical Disclaimer:** HealthTrack AI is an educational prototype trained on a synthetic mock dataset. It does **not** provide medical diagnoses. Always consult a qualified healthcare provider for clinical evaluation and treatment.
+> **Medical Disclaimer:** HealthTrack AI is an educational prototype trained on a public Kaggle symptom-disease dataset. It does **not** provide medical diagnoses. Always consult a qualified healthcare provider for clinical evaluation, diagnosis, or treatment.
 
 ---
 
-## Features
+## Key Features
 
-- **Symptom Input Form (`/`):**
-  - Free-text symptom entry (comma-separated or natural language phrases like `"high temperature and throwing up"`).
-  - Interactive quick-pick common symptom chips synchronized with the input field.
-  - Optional duration and severity context fields.
-  - Client-side and server-side validation gates ([`backend/validators.py`](backend/validators.py)) enforcing non-empty symptoms (`Please enter at least one symptom`), alphabetic symptom text, safe character/length limits, age range (`0-120`), email format, and allowed duration/severity selections.
-- **Machine Learning Condition Prediction (`ml/`):**
-  - Pure-NumPy **Multinomial Naive Bayes** classifier with smooth Inverse Document Frequency (IDF) symptom weighting, Laplace smoothing (`alpha = 1.0`), and temperature-scaled probability calibration (`temperature = 2.6`).
-  - Trained on the public Kaggle **Disease Symptom Description Dataset** ([`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset), saved under `data/kaggle/`) covering **41 health conditions** and **4,920 labeled symptom records** across a **131-symptom vocabulary**.
-  - Synonym normalization ([`ml/preprocessing.py`](ml/preprocessing.py)) maps everyday patient wording (e.g., `"stuffy nose"`, `"tired"`, `"hurts to pee"`) to canonical symptom terms.
-- **Results Display, Save Workflow & Database Table (`/results`, `/saved`, `/database`):**
-  - Displays the **top 5 potential conditions** (always at least 3) with confidence scores, progress bars, matched symptoms, and pre-visit care guidance.
-  - Persists all user data, symptoms, and predictions in a **SQLite database table** (`user_symptom_records` in `data/healthtrack.db` via [`backend/database.py`](backend/database.py)).
-  - **Database Table UI (`/database`):** Searchable table displaying every stored submission with patient details, symptoms, predictions, saved status, row deletion, and CSV export (`/api/records/export.csv`).
-  - **Daily Wellness & Symptom Tracker (`/tracker`):** Records daily food habits (diet quality, meals summary, water intake), physical activity (level, active minutes, activity type, sleep hours), and daily symptoms, feeds each entry to the Kaggle-trained ML model, stores history in `daily_health_logs`, and visualizes wellness/activity/symptom progress charts.
-  - **Save Results** marks an assessment as saved in the database with optional personal notes for a doctor's visit.
-  - **Download Report (`.txt`)** or **Print Summary** for sharing at an appointment.
-- **Graceful Error Handling:**
-  - If the user submits empty input, the app displays `Please enter at least one symptom`.
-  - If the model cannot make a prediction (e.g., unrecognized/nonsensical input or unavailable model artifact), the app gracefully displays `Unable to predict conditions at this time`.
+- **Symptom Checker (`/`)**
+  - Free-text symptom entry (comma-separated or natural language phrases) synchronized with interactive quick-pick symptom chips.
+  - Optional patient details (`patient_name`, `patient_age`, `patient_email`) and symptom context (`duration`, `severity`).
+  - Client- and server-side validation gates ([`backend/validators.py`](backend/validators.py)) enforcing non-empty symptoms (`Please enter at least one symptom`), alphabetic symptom text, HTML-tag rejection, length limits, age bounds (`0–120`), email format, and valid dropdown values.
+- **Daily Lifestyle & Symptom Tracker (`/tracker`)**
+  - Logs daily food habits (`diet_quality`, `meals_summary`, `water_glasses`), physical activity (`activity_level`, `activity_minutes`, `activity_type`, `sleep_hours`), and daily symptoms (or `"No symptoms today"`).
+  - Feeds each daily entry into the trained ML model, computes a `0–100` daily wellness score, supports re-evaluating all logs (`POST /api/tracker/feed-all`), and visualizes **Wellness Score** and **Activity vs. Symptom** progress charts.
+- **Machine Learning Model (`ml/`)**
+  - Pure-NumPy **Multinomial Naive Bayes** classifier (`SymptomNaiveBayesClassifier`) with smooth IDF weighting, Laplace smoothing (`alpha = 1.0`), and temperature-scaled probability calibration (`temperature = 2.6`).
+  - Trained on the Kaggle **Disease Symptom Description Dataset** ([`itachi9604/disease-symptom-description-dataset`](https://www.kaggle.com/datasets/itachi9604/disease-symptom-description-dataset)) covering **41 conditions**, **4,920 samples** (**304 unique profiles**), and **131 symptoms**.
+  - Synonym normalization ([`ml/preprocessing.py`](ml/preprocessing.py)) maps everyday phrasing (e.g., `"fever"`, `"sore throat"`, `"burning urination"`) to canonical Kaggle symptom tokens.
+- **Results, Saved History & SQLite Database (`/results`, `/saved`, `/database`)**
+  - Displays the top 5 predicted conditions (always at least 3) with confidence scores, progress bars, matched symptoms, condition descriptions, and precautions.
+  - Persists all assessments and daily logs in SQLite (`data/healthtrack.db`, tables `user_symptom_records` and `daily_health_logs` via [`backend/database.py`](backend/database.py)).
+  - Supports saving assessments with personal notes, searching records, deleting rows, and exporting `.txt` summaries or `.csv` tables.
+- **Graceful Error Handling**
+  - Empty symptom submissions display: `Please enter at least one symptom`.
+  - Unrecognized symptom inputs or unavailable model states display: `Unable to predict conditions at this time`.
 
 ---
 
@@ -35,40 +34,40 @@
 ```text
 aiden_project/
 ├── backend/
-│   ├── database.py          # SQLite database schema & repository (user_symptom_records)
-│   ├── main.py              # FastAPI app factory and HTML/JSON routes
-│   ├── schemas.py           # Pydantic request/response schemas
-│   ├── services.py          # Prediction service, validation, DB & export logic
-│   └── validators.py        # Shared input validation gates (symptoms, age, email, name, notes)
+│   ├── database.py          # SQLite schema & queries (user_symptom_records, daily_health_logs)
+│   ├── main.py              # FastAPI app factory, page routes, and JSON/CSV API endpoints
+│   ├── schemas.py           # Pydantic request and response models
+│   ├── services.py          # Prediction service, wellness scoring, progress analytics, exports
+│   └── validators.py        # Shared input validation gates
 ├── frontend/
 │   ├── static/
-│   │   ├── css/styles.css   # Accessible clinical-modern stylesheet
-│   │   └── js/app.js        # Form validation, chip sync, save/delete actions
+│   │   ├── css/styles.css   # Responsive UI stylesheet
+│   │   └── js/app.js        # Client validation, chip picker, SVG charts, and API actions
 │   └── templates/
-│       ├── base.html        # Shared layout and disclaimer footer
-│       ├── database.html    # Searchable SQLite records table view
-│       ├── index.html       # Symptom input form page
-│       ├── results.html     # Ranked conditions & save/export page
-│       ├── saved.html       # Saved assessments history page
-│       └── tracker.html     # Daily food, activity, symptoms & progress tracker page
+│       ├── base.html        # Shared navigation and disclaimer footer
+│       ├── database.html    # Searchable SQLite records table
+│       ├── index.html       # Symptom input form
+│       ├── results.html     # Ranked conditions and save/export view
+│       ├── saved.html       # Saved assessment history
+│       └── tracker.html     # Daily food, activity, symptoms, and progress charts
 ├── ml/
-│   ├── download_kaggle.py   # Downloads & extracts the Kaggle dataset
-│   ├── preprocessing.py     # Text normalization, synonym matching, IDF vectorizer
-│   ├── model.py             # SymptomNaiveBayesClassifier & JSON serialization
-│   ├── train.py             # Deduplicated stratified evaluation & training script
+│   ├── download_kaggle.py   # Downloads and extracts the Kaggle dataset
+│   ├── preprocessing.py     # Text normalization, synonym mapping, and IDF vectorizer
+│   ├── model.py             # SymptomNaiveBayesClassifier and JSON serialization
+│   ├── train.py             # Deduplicated stratified evaluation and model training
 │   └── artifacts/
-│       ├── conditions.json  # Kaggle condition descriptions and precautions
-│       ├── model.json       # Trained Naive Bayes weights & vocabulary
-│       └── evaluation.json  # Held-out validation metrics report
+│       ├── conditions.json  # Condition descriptions and precautions
+│       ├── evaluation.json  # Held-out validation metrics
+│       └── model.json       # Trained Naive Bayes weights and vocabulary
 ├── data/
-│   ├── kaggle/              # Downloaded Kaggle CSVs (dataset.csv, descriptions, precautions)
-│   └── symptoms_dataset.json # Initial prototype dataset
+│   ├── kaggle/              # Kaggle CSV files (dataset.csv, descriptions, precautions, severity)
+│   └── symptoms_dataset.json
 ├── tests/
-│   ├── test_ml.py           # ML pipeline unit tests
-│   ├── test_app.py          # FastAPI endpoint & validation integration tests
+│   ├── test_app.py          # FastAPI and database integration tests
+│   ├── test_ml.py           # ML preprocessing, training, and prediction unit tests
 │   └── test_validators.py   # Input validation gate unit tests
 ├── requirements.txt
-└── run.py                   # Server launch entrypoint
+└── run.py
 ```
 
 ---
@@ -77,70 +76,73 @@ aiden_project/
 
 ### 1. Install Dependencies
 
-Python 3.10+ is recommended. Install required packages:
+Python 3.10+ is recommended:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 2. (Optional) Download & Retrain on the Kaggle Dataset
+### 2. (Optional) Download Kaggle Dataset & Retrain
 
-The Kaggle CSVs and pre-trained model artifacts are included in `data/kaggle/` and `ml/artifacts/`. To re-download from Kaggle and retrain:
+The Kaggle CSVs (`data/kaggle/`) and trained artifacts (`ml/artifacts/`) are already included. To re-download and retrain:
 
 ```bash
 python -m ml.download_kaggle
 python -m ml.train
 ```
 
-### 3. Start the Web Server
+### 3. Start the Server
 
 ```bash
 python run.py
 ```
 
-Or run `uvicorn` directly:
+Or launch with `uvicorn`:
 
 ```bash
 uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open your browser to **http://127.0.0.1:8000**.
+Open **http://127.0.0.1:8000** in your browser.
 
 ---
 
-## Model Training & Evaluation Overview
+## Pages & API Endpoints
 
-1. **Dataset (`data/kaggle/dataset.csv`, `symptom_Description.csv`, `symptom_precaution.csv`):**
-   - Downloaded from Kaggle (`itachi9604/disease-symptom-description-dataset`).
-   - **41 conditions**, **4,920 labeled symptom records** (**304 unique symptom profiles**), and **131 canonical symptoms**.
-2. **Preprocessing & Vectorization (`ml/preprocessing.py`):**
-   - Underscores and whitespace are normalized (`normalize_text`), and everyday patient terms (`SYMPTOM_SYNONYMS`, e.g., `fever` -> `high fever`, `burning urination` -> `burning micturition`) are mapped longest-match-first.
-   - Extracted symptom lists are transformed using smooth IDF weighting so specific symptoms carry higher discriminative weight than broad symptoms (`fatigue`).
-3. **Classifier (`ml/model.py`):**
-   - `SymptomNaiveBayesClassifier` computes class log-priors and Laplace-smoothed log-likelihoods (`alpha = 1.0`), then applies temperature-scaled softmax (`temperature = 2.6`) to generate calibrated confidence scores across conditions.
-   - If zero known symptoms are extracted or the model is unavailable, `PredictionUnavailableError("Unable to predict conditions at this time")` is raised.
-4. **Validation Metrics (`ml/artifacts/evaluation.json`):**
-   - Evaluated on deduplicated unique symptom profiles using a deterministic **75/25 stratified split** (`seed = 42`: 230 train / 74 test unique profiles, preventing train/test duplicate leakage):
-     - **Top-1 Accuracy:** `98.7%` (`0.9865`)
-     - **Top-3 Accuracy:** `100.0%` (`1.0000`)
-     - **Macro Precision:** `99.2%` (`0.9919`)
-     - **Macro Recall:** `98.8%` (`0.9878`)
-     - **Macro F1-Score:** `98.7%` (`0.9870`)
-   - After recording held-out validation metrics, the production artifact (`ml/artifacts/model.json`) is fitted on all 4,920 Kaggle samples.
+| Route | Purpose |
+| :--- | :--- |
+| `GET /` | Symptom checker input form |
+| `GET /results?id=<id>` | Predicted health conditions, confidence scores, save & export |
+| `GET /tracker` | Daily food, physical activity, symptoms & progress charts |
+| `GET /saved` | Saved assessments with doctor-visit notes |
+| `GET /database` | Searchable SQLite table of all user & symptom submissions |
+| `POST /api/predict` | Predict conditions and store user submission |
+| `POST /api/tracker` | Log daily food, activity, and symptoms; feed to ML model |
+| `POST /api/tracker/feed-all` | Re-evaluate all stored daily logs with the ML model |
+| `GET /api/records` / `GET /api/records/export.csv` | Query or export `user_symptom_records` |
+| `GET /api/tracker` / `GET /api/tracker/export.csv` | Query or export `daily_health_logs` |
+| `GET /api/model-info` | View loaded model status and evaluation metrics |
 
 ---
 
-## Examples of Input and Output
+## Model Training & Evaluation
 
-### Example 1: Valid Symptom Submission
+1. **Dataset (`data/kaggle/dataset.csv`):** 4,920 labeled records (304 unique symptom profiles) across 41 conditions and 131 canonical symptoms.
+2. **Preprocessing (`ml/preprocessing.py`):** Normalizes underscores/whitespace and resolves patient synonyms (`SYMPTOM_SYNONYMS`) longest-match-first, then applies smooth IDF weighting.
+3. **Evaluation (`ml/train.py`):** Evaluates on deduplicated unique symptom profiles using a stratified 75/25 split (`seed = 42`: 230 train / 74 test profiles) to prevent duplicate leakage, then refits `ml/artifacts/model.json` on all 4,920 samples.
+   - **Top-1 Accuracy:** `98.7%` (`0.9865`)
+   - **Top-3 Accuracy:** `100.0%` (`1.0000`)
+   - **Macro Precision:** `99.2%` (`0.9919`)
+   - **Macro Recall:** `98.8%` (`0.9878`)
+   - **Macro F1-Score:** `98.7%` (`0.9870`)
 
-**UI Input:**
-- Symptoms: `fever, dry cough, fatigue`
-- Duration: `1-3 days`
-- Severity: `Moderate`
+---
 
-**API Request (`POST /api/predict`):**
+## Input & Output Examples
 
+### Valid Symptom Prediction (`POST /api/predict`)
+
+**Request:**
 ```json
 {
   "symptoms": "fever, dry cough, fatigue",
@@ -149,8 +151,7 @@ Open your browser to **http://127.0.0.1:8000**.
 }
 ```
 
-**API Response (`200 OK`, truncated for brevity):**
-
+**Response (`200 OK`, truncated):**
 ```json
 {
   "prediction_id": "a1b2c3d4e5f6",
@@ -160,32 +161,25 @@ Open your browser to **http://127.0.0.1:8000**.
       "condition": "Bronchial Asthma",
       "confidence": 0.7464,
       "confidence_percent": 74.6,
-      "matching_symptoms": ["high fever", "cough", "fatigue"],
-      "urgency": "Prompt Medical Advice Recommended"
+      "matching_symptoms": ["high fever", "cough", "fatigue"]
     },
     {
       "condition": "Pneumonia",
       "confidence": 0.1593,
       "confidence_percent": 15.9,
-      "matching_symptoms": ["high fever", "cough", "fatigue"],
-      "urgency": "Prompt Medical Advice Recommended"
+      "matching_symptoms": ["high fever", "cough", "fatigue"]
     },
     {
       "condition": "Tuberculosis",
       "confidence": 0.0615,
       "confidence_percent": 6.1,
-      "matching_symptoms": ["high fever", "cough", "fatigue"],
-      "urgency": "Prompt Medical Advice Recommended"
+      "matching_symptoms": ["high fever", "cough", "fatigue"]
     }
   ]
 }
 ```
 
-### Example 2: Empty Input Validation
-
-**Input:** `""` (empty form submission)
-
-**Response (`400 Bad Request`):**
+### Empty Submission (`400 Bad Request`)
 
 ```json
 {
@@ -194,11 +188,7 @@ Open your browser to **http://127.0.0.1:8000**.
 }
 ```
 
-### Example 3: Unrecognized Symptoms / Prediction Unavailable
-
-**Input:** `"qwertyuiop zxcvbnm"`
-
-**Response (`422 Unprocessable Content`):**
+### Unrecognized Input / Unavailable Model (`422` / `503`)
 
 ```json
 {
@@ -209,9 +199,9 @@ Open your browser to **http://127.0.0.1:8000**.
 
 ---
 
-## Running Automated Tests
+## Running Tests
 
-Run the unit and integration test suite with:
+Run the full unit and integration suite (22 tests):
 
 ```bash
 python -m unittest discover -s tests -v
