@@ -1,5 +1,3 @@
-/* HealthTrack AI Design System — Clean, accessible clinical-modern UI */
-
 :root {
   --bg: #f4f7f9;
   --surface: #ffffff;
@@ -47,7 +45,6 @@ body {
   padding: 0 1.25rem;
 }
 
-/* Header */
 .site-header {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -143,7 +140,6 @@ body {
   background: #475569;
 }
 
-/* Main */
 .main-content {
   flex: 1;
   padding-top: 1.75rem;
@@ -206,7 +202,6 @@ h2 {
   font-size: 0.88em;
 }
 
-/* Alerts */
 .alert {
   display: flex;
   align-items: center;
@@ -250,7 +245,6 @@ h2 {
   flex-shrink: 0;
 }
 
-/* Forms */
 .form-group {
   margin-bottom: 1.15rem;
 }
@@ -305,7 +299,6 @@ h2 {
   font-size: 0.84rem;
 }
 
-/* Symptom Chips */
 .chip-grid {
   display: flex;
   flex-wrap: wrap;
@@ -337,7 +330,6 @@ h2 {
   color: #ffffff;
 }
 
-/* Buttons */
 .form-actions {
   display: flex;
   align-items: center;
@@ -403,7 +395,6 @@ h2 {
   padding: 0.4rem 0.8rem;
 }
 
-/* Info Grid */
 .info-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -429,7 +420,6 @@ h2 {
   color: var(--text-muted);
 }
 
-/* Results Page */
 .page-actions-top {
   display: flex;
   align-items: center;
@@ -514,7 +504,6 @@ h2 {
   color: var(--text);
 }
 
-/* Prediction Cards */
 .prediction-card {
   transition: border-color 0.15s ease;
 }
@@ -635,7 +624,6 @@ h2 {
   font-size: 0.9rem;
 }
 
-/* Saved Page */
 .saved-list {
   display: grid;
   gap: 1rem;
@@ -700,7 +688,6 @@ h2 {
   padding: 2rem 1rem;
 }
 
-/* Database Table Page */
 .db-filter-bar {
   display: flex;
   gap: 0.65rem;
@@ -822,7 +809,6 @@ h2 {
   gap: 0.4rem;
 }
 
-/* Footer */
 .site-footer {
   border-top: 1px solid var(--border);
   background: var(--surface);

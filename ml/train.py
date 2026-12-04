@@ -1,5 +1,3 @@
-"""Training and evaluation pipeline for the HealthTrack AI symptom classifier."""
-
 from __future__ import annotations
 
 import json
@@ -18,7 +16,6 @@ DEFAULT_EVAL_PATH = PROJECT_ROOT / "ml" / "artifacts" / "evaluation.json"
 
 
 def load_dataset(dataset_path: Path = DEFAULT_DATASET_PATH) -> tuple[list[list[str]], list[str], dict[str, dict[str, Any]]]:
-    """Load labeled symptom samples and condition metadata from JSON."""
     data = json.loads(dataset_path.read_text(encoding="utf-8"))
     samples = [list(item["symptoms"]) for item in data["samples"]]
     labels = [str(item["condition"]) for item in data["samples"]]
@@ -32,7 +29,6 @@ def stratified_split(
     test_ratio: float = 0.25,
     seed: int = 42,
 ) -> tuple[list[list[str]], list[list[str]], list[str], list[str]]:
-    """Split samples into stratified train and test sets preserving class balance."""
     rng = random.Random(seed)
     by_class: dict[str, list[list[str]]] = defaultdict(list)
     for sample, label in zip(samples, labels):
@@ -61,7 +57,6 @@ def compute_classification_metrics(
     y_top3: list[list[str]],
     classes: list[str],
 ) -> dict[str, Any]:
-    """Compute top-1 accuracy, top-3 accuracy, macro F1, and per-class scores."""
     total = len(y_true)
     top1_correct = sum(1 for yt, yp in zip(y_true, y_pred) if yt == yp)
     top3_correct = sum(1 for yt, topk in zip(y_true, y_top3) if yt in topk)
@@ -107,7 +102,6 @@ def train_and_evaluate(
     alpha: float = 1.0,
     temperature: float = 2.6,
 ) -> dict[str, Any]:
-    """Run stratified evaluation, fit final model on full dataset, and save artifacts."""
     samples, labels, _ = load_dataset(dataset_path)
     X_train, X_test, y_train, y_test = stratified_split(samples, labels, test_ratio=0.25, seed=42)
 
@@ -118,7 +112,7 @@ def train_and_evaluate(
     y_top3 = eval_model.predict_top_k_labels(X_test, k=3)
     metrics = compute_classification_metrics(y_test, y_pred, y_top3, eval_model.classes)
 
-    # Refit production artifact on all mock samples after recording held-out validation metrics
+    # Refit production artifact on all samples after held-out evaluation.
     prod_model = SymptomNaiveBayesClassifier(alpha=alpha, temperature=temperature)
     prod_model.fit(samples, labels)
     prod_model.save(model_path)

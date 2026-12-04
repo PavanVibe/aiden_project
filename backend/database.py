@@ -1,5 +1,3 @@
-"""SQLite database layer for storing user assessment data and symptoms."""
-
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -36,8 +34,6 @@ CREATE INDEX IF NOT EXISTS idx_records_is_saved ON user_symptom_records (is_save
 
 
 class SymptomDatabase:
-    """Lightweight SQLite repository for patient data, symptoms, and predictions."""
-
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,7 +76,6 @@ class SymptomDatabase:
         }
 
     def insert_record(self, record: dict[str, Any]) -> dict[str, Any]:
-        """Insert a new user symptom submission and prediction into the database table."""
         predictions = record.get("predictions", [])
         top_cond = predictions[0]["condition"] if predictions else ""
         top_conf = float(predictions[0]["confidence_percent"]) if predictions else 0.0
@@ -118,7 +113,6 @@ class SymptomDatabase:
         return stored
 
     def get_by_prediction_id(self, prediction_id: str) -> Optional[dict[str, Any]]:
-        """Fetch a single record by prediction_id."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM user_symptom_records WHERE prediction_id = ?",
@@ -127,7 +121,6 @@ class SymptomDatabase:
         return self._row_to_record(row) if row is not None else None
 
     def get_by_id(self, record_id: int) -> Optional[dict[str, Any]]:
-        """Fetch a single record by primary key id."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM user_symptom_records WHERE id = ?",
@@ -141,7 +134,6 @@ class SymptomDatabase:
         saved_at: str,
         patient_note: str = "",
     ) -> Optional[dict[str, Any]]:
-        """Mark an assessment as saved by the user and store optional notes."""
         with self._connect() as conn:
             cur = conn.execute(
                 """
@@ -161,7 +153,6 @@ class SymptomDatabase:
         return self.get_by_prediction_id(prediction_id)
 
     def unsave_record(self, prediction_id: str) -> bool:
-        """Clear saved flag for a record (keeps assessment in database table)."""
         with self._connect() as conn:
             cur = conn.execute(
                 "UPDATE user_symptom_records SET is_saved = 0, saved_at = NULL WHERE prediction_id = ?",
@@ -170,7 +161,6 @@ class SymptomDatabase:
             return cur.rowcount > 0
 
     def list_all(self, search: str = "", saved_only: bool = False) -> list[dict[str, Any]]:
-        """List stored user data and symptom records (newest first), with optional search."""
         query = "SELECT * FROM user_symptom_records WHERE 1=1"
         params: list[Any] = []
 
@@ -192,7 +182,6 @@ class SymptomDatabase:
         return [self._row_to_record(row) for row in rows]
 
     def delete_record(self, record_id: int) -> bool:
-        """Delete a row permanently from the database table by integer ID."""
         with self._connect() as conn:
             cur = conn.execute(
                 "DELETE FROM user_symptom_records WHERE id = ?",
@@ -201,7 +190,6 @@ class SymptomDatabase:
             return cur.rowcount > 0
 
     def delete_by_prediction_id(self, prediction_id: str) -> bool:
-        """Delete a row permanently from the database table by prediction_id."""
         with self._connect() as conn:
             cur = conn.execute(
                 "DELETE FROM user_symptom_records WHERE prediction_id = ?",
@@ -210,7 +198,6 @@ class SymptomDatabase:
             return cur.rowcount > 0
 
     def get_stats(self) -> dict[str, int]:
-        """Return summary row counts from the database table."""
         with self._connect() as conn:
             total = conn.execute("SELECT COUNT(*) FROM user_symptom_records").fetchone()[0]
             saved = conn.execute(

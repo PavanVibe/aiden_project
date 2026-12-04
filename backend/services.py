@@ -1,5 +1,3 @@
-"""Application service layer for prediction orchestration, validation, and database storage."""
-
 from __future__ import annotations
 
 import csv
@@ -11,8 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Union
 
-from app.database import DEFAULT_DB_PATH, SymptomDatabase
-from app.validators import (
+from backend.database import DEFAULT_DB_PATH, SymptomDatabase
+from backend.validators import (
     EMPTY_SYMPTOM_ERROR,
     EmptySymptomError,
     InputValidationError,
@@ -37,7 +35,6 @@ MEDICAL_DISCLAIMER = (
     "healthcare provider for clinical advice, diagnosis, or treatment."
 )
 
-# Curated high-frequency symptoms shown as quick-pick buttons on the symptom form
 FEATURED_SYMPTOMS = [
     "fever",
     "cough",
@@ -59,8 +56,6 @@ FEATURED_SYMPTOMS = [
 
 
 class SymptomService:
-    """Coordinates ML inference, condition enrichment, and SQLite database persistence."""
-
     def __init__(
         self,
         model_path: Path = DEFAULT_MODEL_PATH,
@@ -78,21 +73,20 @@ class SymptomService:
         self._load_resources()
 
     def _load_resources(self) -> None:
-        """Load trained classifier, condition metadata, and evaluation report if available."""
         try:
             if self.dataset_path.exists():
                 dataset = json.loads(self.dataset_path.read_text(encoding="utf-8"))
                 self.condition_metadata = {
                     item["name"]: item for item in dataset.get("conditions", [])
                 }
-        except Exception as exc:  # pragma: no cover - defensive logging
+        except Exception as exc:  # pragma: no cover
             logger.exception("Failed to load condition metadata: %s", exc)
             self.condition_metadata = {}
 
         try:
             if self.eval_path.exists():
                 self.evaluation_report = json.loads(self.eval_path.read_text(encoding="utf-8"))
-        except Exception as exc:  # pragma: no cover - defensive logging
+        except Exception as exc:  # pragma: no cover
             logger.exception("Failed to load evaluation report: %s", exc)
             self.evaluation_report = {}
 
@@ -108,11 +102,9 @@ class SymptomService:
 
     @staticmethod
     def normalize_raw_symptoms(symptoms: Union[str, list[str], None]) -> tuple[Union[str, list[str]], str]:
-        """Validate symptoms and return (model_input, display_string)."""
         return validate_symptoms(symptoms)
 
     def get_available_symptoms(self) -> dict[str, Any]:
-        """Return featured quick-pick symptoms and full known vocabulary."""
         vocab = list(self.model.vectorizer.vocabulary) if self.model else []
         featured = [s for s in FEATURED_SYMPTOMS if not vocab or s in vocab]
         return {
@@ -130,9 +122,6 @@ class SymptomService:
         severity: Optional[str] = None,
         top_k: int = 5,
     ) -> dict[str, Any]:
-        """
-        Validate all user inputs, run ML prediction, enrich results, and store in SQLite DB.
-        """
         model_input, raw_display = self.normalize_raw_symptoms(symptoms)
         clean_name = validate_patient_name(patient_name)
         clean_age = validate_patient_age(patient_age)
@@ -172,7 +161,6 @@ class SymptomService:
             )
 
         prediction_id = uuid.uuid4().hex[:12]
-
         record = {
             "prediction_id": prediction_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -193,7 +181,6 @@ class SymptomService:
         return stored
 
     def get_prediction(self, prediction_id: str) -> Optional[dict[str, Any]]:
-        """Retrieve a stored prediction assessment from the database."""
         if not is_valid_prediction_id(prediction_id):
             return None
         record = self.db.get_by_prediction_id(prediction_id)
@@ -204,7 +191,6 @@ class SymptomService:
         return record
 
     def save_result(self, prediction_id: str, patient_note: str = "") -> dict[str, Any]:
-        """Mark an assessment record as saved in the database after validating note input."""
         if not is_valid_prediction_id(prediction_id):
             raise KeyError("Prediction session not found.")
         clean_note = validate_patient_note(patient_note)
@@ -224,28 +210,22 @@ class SymptomService:
         }
 
     def list_saved_results(self) -> list[dict[str, Any]]:
-        """Return all saved assessment records from the database (newest first)."""
         rows = self.db.list_all(saved_only=True)
         return [{**row, "saved_id": row["prediction_id"]} for row in rows]
 
     def delete_saved_result(self, saved_id: str) -> bool:
-        """Unmark a saved assessment record (while retaining history or removing if needed)."""
         return self.db.unsave_record(saved_id)
 
     def list_all_records(self, search: str = "", saved_only: bool = False) -> list[dict[str, Any]]:
-        """List all user data and symptom records stored in the database table."""
         return self.db.list_all(search=search, saved_only=saved_only)
 
     def delete_database_record(self, record_id: int) -> bool:
-        """Permanently delete a record row from the SQLite database table."""
         return self.db.delete_record(record_id)
 
     def get_database_stats(self) -> dict[str, int]:
-        """Return total and saved row counts from the database table."""
         return self.db.get_stats()
 
     def export_records_csv(self) -> str:
-        """Export all database rows to CSV format."""
         records = self.db.list_all()
         output = io.StringIO()
         writer = csv.writer(output)
@@ -289,7 +269,6 @@ class SymptomService:
         return output.getvalue()
 
     def format_text_report(self, prediction_id: str) -> Optional[str]:
-        """Generate a clean plain-text pre-visit summary for a healthcare appointment."""
         record = self.get_prediction(prediction_id)
         if record is None:
             return None

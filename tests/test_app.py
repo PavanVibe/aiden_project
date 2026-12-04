@@ -1,5 +1,3 @@
-"""Integration tests for HealthTrack AI FastAPI routes, validation, and SQLite database."""
-
 from __future__ import annotations
 
 import tempfile
@@ -8,13 +6,11 @@ from pathlib import Path
 
 import httpx
 
-from app.main import create_app
-from app.services import SymptomService
+from backend.main import create_app
+from backend.services import SymptomService
 
 
 class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
-    """End-to-end ASGI tests covering UI pages, validation, predictions, and DB storage."""
-
     async def asyncSetUp(self) -> None:
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.db_file = Path(self.tmp_dir.name) / "test_healthtrack.db"
@@ -215,7 +211,6 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(resp.status_code, 400, f"Expected 400 for {payload}")
             self.assertIn("error", resp.json())
 
-        # HTML form submission with invalid age/email renders form error
         form_bad = await self.client.post(
             "/results",
             data={
@@ -227,7 +222,6 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(form_bad.status_code, 400)
         self.assertIn("Please enter a valid age between 0 and 120.", form_bad.text)
 
-        # Invalid note on save is rejected
         valid = await self.client.post("/api/predict", json={"symptoms": "fever, cough"})
         pred_id = valid.json()["prediction_id"]
         bad_save = await self.client.post(
@@ -237,7 +231,6 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bad_save.status_code, 400)
         self.assertIn("HTML tags", bad_save.json()["error"])
 
-        # Invalid record id gate
         bad_del = await self.client.delete("/api/records/0")
         self.assertEqual(bad_del.status_code, 400)
 

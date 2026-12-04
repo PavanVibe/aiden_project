@@ -1,5 +1,3 @@
-"""Shared input validation gates for symptom and patient profile fields."""
-
 from __future__ import annotations
 
 import re
@@ -29,12 +27,10 @@ _PREDICTION_ID_RE = re.compile(r"^[a-f0-9]{12}$")
 
 
 class InputValidationError(ValueError):
-    """Raised when user-supplied input fails format, range, or content validation."""
+    pass
 
 
 class EmptySymptomError(InputValidationError):
-    """Raised when the user submits without entering any symptom."""
-
     def __init__(self, message: str = EMPTY_SYMPTOM_ERROR):
         super().__init__(message)
 
@@ -42,12 +38,6 @@ class EmptySymptomError(InputValidationError):
 def validate_symptoms(
     symptoms: Union[str, list[str], None],
 ) -> tuple[Union[str, list[str]], str]:
-    """
-    Validate symptom input for presence, length, safety, and alphabetic content.
-
-    Returns:
-        A tuple of (model_input, display_string).
-    """
     if symptoms is None:
         raise EmptySymptomError(EMPTY_SYMPTOM_ERROR)
 
@@ -90,7 +80,6 @@ def validate_symptoms(
 
 
 def validate_patient_name(name: Optional[str]) -> str:
-    """Validate optional patient name, returning 'Anonymous' if omitted."""
     if name is None:
         return "Anonymous"
     cleaned = re.sub(r"\s+", " ", str(name)).strip()
@@ -104,7 +93,6 @@ def validate_patient_name(name: Optional[str]) -> str:
 
 
 def validate_patient_age(age: Union[int, str, None]) -> Optional[int]:
-    """Validate optional patient age as a whole integer in [0, 120]."""
     if age is None:
         return None
     if isinstance(age, bool):
@@ -127,7 +115,6 @@ def validate_patient_age(age: Union[int, str, None]) -> Optional[int]:
 
 
 def validate_patient_email(email: Optional[str]) -> str:
-    """Validate optional patient email address format."""
     if email is None:
         return ""
     cleaned = str(email).strip()
@@ -139,7 +126,6 @@ def validate_patient_email(email: Optional[str]) -> str:
 
 
 def validate_duration(duration: Optional[str]) -> Optional[str]:
-    """Validate optional symptom duration against the allowed options."""
     if duration is None:
         return None
     cleaned = str(duration).strip()
@@ -151,7 +137,6 @@ def validate_duration(duration: Optional[str]) -> Optional[str]:
 
 
 def validate_severity(severity: Optional[str]) -> Optional[str]:
-    """Validate optional severity level against the allowed options."""
     if severity is None:
         return None
     cleaned = str(severity).strip()
@@ -163,7 +148,6 @@ def validate_severity(severity: Optional[str]) -> Optional[str]:
 
 
 def validate_patient_note(note: Optional[str]) -> str:
-    """Validate optional patient notes for length and disallow HTML tags."""
     if note is None:
         return ""
     cleaned = str(note).strip()
@@ -179,5 +163,4 @@ def validate_patient_note(note: Optional[str]) -> str:
 
 
 def is_valid_prediction_id(prediction_id: str) -> bool:
-    """Return True if prediction_id matches expected 12-char hex format."""
     return bool(_PREDICTION_ID_RE.match(prediction_id.strip()))

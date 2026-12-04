@@ -1,5 +1,3 @@
-"""Multinomial Naive Bayes symptom classifier implemented with NumPy."""
-
 from __future__ import annotations
 
 import json
@@ -12,20 +10,11 @@ from ml.preprocessing import SymptomVectorizer, extract_symptoms
 
 
 class PredictionUnavailableError(RuntimeError):
-    """Raised when the model cannot produce a reliable condition prediction."""
-
     def __init__(self, message: str = "Unable to predict conditions at this time"):
         super().__init__(message)
 
 
 class SymptomNaiveBayesClassifier:
-    """
-    Multinomial Naive Bayes classifier for mapping patient symptoms to conditions.
-
-    Uses IDF-weighted symptom vectors with Laplace smoothing and temperature-scaled
-    posterior probabilities so differential diagnoses retain informative confidence scores.
-    """
-
     def __init__(self, alpha: float = 1.0, temperature: float = 2.6):
         if alpha <= 0:
             raise ValueError("Laplace smoothing parameter alpha must be positive.")
@@ -42,7 +31,6 @@ class SymptomNaiveBayesClassifier:
         self.is_fitted: bool = False
 
     def fit(self, samples: list[list[str]], labels: list[str]) -> "SymptomNaiveBayesClassifier":
-        """Fit the Naive Bayes model on lists of symptom tokens and condition labels."""
         if not samples or len(samples) != len(labels):
             raise ValueError("Training samples and labels must be non-empty and equal length.")
 
@@ -79,13 +67,11 @@ class SymptomNaiveBayesClassifier:
         return self
 
     def _compute_log_posteriors(self, feature_vector: np.ndarray) -> np.ndarray:
-        """Compute joint log-likelihoods for a single (V,) feature vector."""
         if not self.is_fitted:
             raise PredictionUnavailableError()
         return self.class_log_prior + (self.feature_log_prob @ feature_vector)
 
     def predict_proba_vector(self, symptom_tokens: list[str]) -> np.ndarray:
-        """Return calibrated probability vector over self.classes for canonical tokens."""
         if not self.is_fitted:
             raise PredictionUnavailableError()
 
@@ -95,7 +81,7 @@ class SymptomNaiveBayesClassifier:
 
         log_posteriors = self._compute_log_posteriors(X[0])
         scaled = log_posteriors / self.temperature
-        # Subtract max for numerical stability before exponentiating
+        # Subtract max for numerical stability.
         shifted = scaled - np.max(scaled)
         probs = np.exp(shifted)
         total = float(np.sum(probs))
@@ -108,13 +94,6 @@ class SymptomNaiveBayesClassifier:
         raw_input: str | Iterable[str],
         top_k: int = 5,
     ) -> dict[str, Any]:
-        """
-        Predict top candidate health conditions and confidence scores from user input.
-
-        Raises:
-            PredictionUnavailableError: If the model is unfitted, no known symptoms
-            can be extracted from the input, or prediction fails numerically.
-        """
         if not self.is_fitted or not self.classes:
             raise PredictionUnavailableError()
 
@@ -154,7 +133,6 @@ class SymptomNaiveBayesClassifier:
         }
 
     def predict_batch(self, samples: list[list[str]]) -> list[str]:
-        """Return top-1 predicted class label for each canonical symptom list."""
         if not self.is_fitted:
             raise PredictionUnavailableError()
         results: list[str] = []
@@ -164,7 +142,6 @@ class SymptomNaiveBayesClassifier:
         return results
 
     def predict_top_k_labels(self, samples: list[list[str]], k: int = 3) -> list[list[str]]:
-        """Return top-k predicted class labels for each canonical symptom list."""
         if not self.is_fitted:
             raise PredictionUnavailableError()
         results: list[list[str]] = []
@@ -175,7 +152,6 @@ class SymptomNaiveBayesClassifier:
         return results
 
     def save(self, filepath: str | Path) -> Path:
-        """Persist trained model weights and metadata as JSON."""
         if not self.is_fitted:
             raise ValueError("Cannot save an unfitted model.")
         target = Path(filepath)
@@ -195,7 +171,6 @@ class SymptomNaiveBayesClassifier:
 
     @classmethod
     def load(cls, filepath: str | Path) -> "SymptomNaiveBayesClassifier":
-        """Load a previously saved classifier from a JSON artifact."""
         source = Path(filepath)
         if not source.exists():
             raise FileNotFoundError(f"Model artifact not found at {source}")

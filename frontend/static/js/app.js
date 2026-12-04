@@ -1,10 +1,3 @@
-/**
- * HealthTrack AI client-side interactivity and input validation gates:
- * - Symptom chip picker synchronized with free-text input
- * - Client-side validation gates for symptoms, patient name, age, email, and notes
- * - API prediction submission, save results, and database table row management
- */
-
 (function () {
   "use strict";
 

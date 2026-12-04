@@ -1,5 +1,3 @@
-"""Unit tests for symptom preprocessing, ML classifier, and evaluation pipeline."""
-
 from __future__ import annotations
 
 import tempfile
@@ -12,8 +10,6 @@ from ml.train import DEFAULT_DATASET_PATH, load_dataset, train_and_evaluate
 
 
 class TestMLPipeline(unittest.TestCase):
-    """Tests for symptom normalization, Naive Bayes training, and inference."""
-
     @classmethod
     def setUpClass(cls) -> None:
         cls.samples, cls.labels, _ = load_dataset(DEFAULT_DATASET_PATH)

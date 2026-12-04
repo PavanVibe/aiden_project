@@ -12,14 +12,14 @@
   - Free-text symptom entry (comma-separated or natural language phrases like `"high temperature and throwing up"`).
   - Interactive quick-pick common symptom chips synchronized with the input field.
   - Optional duration and severity context fields.
-  - Client-side and server-side validation gates ([`app/validators.py`](app/validators.py)) enforcing non-empty symptoms (`Please enter at least one symptom`), alphabetic symptom text, safe character/length limits, age range (`0-120`), email format, and allowed duration/severity selections.
+  - Client-side and server-side validation gates ([`backend/validators.py`](backend/validators.py)) enforcing non-empty symptoms (`Please enter at least one symptom`), alphabetic symptom text, safe character/length limits, age range (`0-120`), email format, and allowed duration/severity selections.
 - **Machine Learning Condition Prediction (`ml/`):**
   - Pure-NumPy **Multinomial Naive Bayes** classifier with smooth Inverse Document Frequency (IDF) symptom weighting, Laplace smoothing (`alpha = 1.0`), and temperature-scaled probability calibration (`temperature = 2.6`).
   - Trained on a mock dataset ([`data/symptoms_dataset.json`](data/symptoms_dataset.json)) covering **14 common primary-care conditions** and **168 labeled symptom samples** across a **65-symptom vocabulary**.
   - Synonym normalization ([`ml/preprocessing.py`](ml/preprocessing.py)) maps everyday patient wording (e.g., `"stuffy nose"`, `"tired"`, `"hurts to pee"`) to canonical symptom terms.
 - **Results Display, Save Workflow & Database Table (`/results`, `/saved`, `/database`):**
   - Displays the **top 5 potential conditions** (always at least 3) with confidence scores, progress bars, matched symptoms, and pre-visit care guidance.
-  - Persists all user data, symptoms, and predictions in a **SQLite database table** (`user_symptom_records` in `data/healthtrack.db` via [`app/database.py`](app/database.py)).
+  - Persists all user data, symptoms, and predictions in a **SQLite database table** (`user_symptom_records` in `data/healthtrack.db` via [`backend/database.py`](backend/database.py)).
   - **Database Table UI (`/database`):** Searchable table displaying every stored submission with patient details, symptoms, predictions, saved status, row deletion, and CSV export (`/api/records/export.csv`).
   - **Save Results** marks an assessment as saved in the database with optional personal notes for a doctor's visit.
   - **Download Report (`.txt`)** or **Print Summary** for sharing at an appointment.
@@ -33,12 +33,13 @@
 
 ```text
 aiden_project/
-├── app/
+├── backend/
 │   ├── database.py          # SQLite database schema & repository (user_symptom_records)
 │   ├── main.py              # FastAPI app factory and HTML/JSON routes
 │   ├── schemas.py           # Pydantic request/response schemas
 │   ├── services.py          # Prediction service, validation, DB & export logic
-│   ├── validators.py        # Shared input validation gates (symptoms, age, email, name, notes)
+│   └── validators.py        # Shared input validation gates (symptoms, age, email, name, notes)
+├── frontend/
 │   ├── static/
 │   │   ├── css/styles.css   # Accessible clinical-modern stylesheet
 │   │   └── js/app.js        # Form validation, chip sync, save/delete actions
@@ -48,8 +49,6 @@ aiden_project/
 │       ├── index.html       # Symptom input form page
 │       ├── results.html     # Ranked conditions & save/export page
 │       └── saved.html       # Saved assessments history page
-├── data/
-│   └── symptoms_dataset.json # Synthetic symptom-to-condition dataset
 ├── ml/
 │   ├── preprocessing.py     # Text normalization, synonym matching, IDF vectorizer
 │   ├── model.py             # SymptomNaiveBayesClassifier & JSON serialization
@@ -57,6 +56,8 @@ aiden_project/
 │   └── artifacts/
 │       ├── model.json       # Trained Naive Bayes weights & vocabulary
 │       └── evaluation.json  # Held-out validation metrics report
+├── data/
+│   └── symptoms_dataset.json # Synthetic symptom-to-condition dataset
 ├── tests/
 │   ├── test_ml.py           # ML pipeline unit tests
 │   ├── test_app.py          # FastAPI endpoint & validation integration tests
@@ -94,7 +95,7 @@ python run.py
 Or run `uvicorn` directly:
 
 ```bash
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open your browser to **http://127.0.0.1:8000**.

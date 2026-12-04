@@ -1,10 +1,8 @@
-"""Unit tests for all user input validation gates."""
-
 from __future__ import annotations
 
 import unittest
 
-from app.validators import (
+from backend.validators import (
     EMPTY_SYMPTOM_ERROR,
     EmptySymptomError,
     InputValidationError,
@@ -20,8 +18,6 @@ from app.validators import (
 
 
 class TestInputValidators(unittest.TestCase):
-    """Tests for symptom, patient profile, and note validation gates."""
-
     def test_symptoms_validation_gates(self) -> None:
         with self.assertRaises(EmptySymptomError) as ctx:
             validate_symptoms("   ")

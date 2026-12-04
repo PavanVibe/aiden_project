@@ -1,5 +1,3 @@
-"""Text normalization, synonym resolution, and vectorization for symptom inputs."""
-
 from __future__ import annotations
 
 import re
@@ -7,7 +5,6 @@ from typing import Iterable
 
 import numpy as np
 
-# Maps common patient phrases and clinical aliases to canonical dataset tokens.
 SYMPTOM_SYNONYMS: dict[str, str] = {
     "high temperature": "fever",
     "elevated temperature": "fever",
@@ -137,7 +134,6 @@ _STOPWORDS = frozenset(
 
 
 def normalize_text(text: str) -> str:
-    """Lowercase text and normalize punctuation/whitespace for symptom matching."""
     cleaned = text.lower().strip()
     cleaned = re.sub(r"[^a-z0-9\s\-']", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned)
@@ -158,16 +154,6 @@ def extract_symptoms(
     raw_input: str | Iterable[str],
     vocabulary: Iterable[str],
 ) -> tuple[list[str], list[str]]:
-    """
-    Parse free-text or list symptom input into canonical vocabulary tokens.
-
-    Args:
-        raw_input: Comma/newline-separated symptom string, natural sentence, or list of strings.
-        vocabulary: Canonical symptom tokens known to the trained classifier.
-
-    Returns:
-        A tuple of (matched_symptoms, unrecognized_segments).
-    """
     vocab_set = set(vocabulary)
     if not vocab_set:
         return [], []
@@ -180,8 +166,7 @@ def extract_symptoms(
     if not segments:
         return [], []
 
-    # Build lookup combining canonical terms and synonyms, longest phrases first so
-    # multi-word phrases (e.g. "throbbing headache") match before single words ("headache").
+    # Sort longest phrases first so multi-word symptoms match before single words.
     phrase_map: dict[str, str] = {term: term for term in vocab_set}
     for alias, canonical in SYMPTOM_SYNONYMS.items():
         if canonical in vocab_set:
@@ -197,12 +182,10 @@ def extract_symptoms(
         if not norm_seg:
             continue
 
-        # Direct exact match on full segment
         if norm_seg in phrase_map:
             matched.append(phrase_map[norm_seg])
             continue
 
-        # Phrase scan within the segment (handles sentences like "I have fever and dry cough")
         remaining = f" {norm_seg} "
         seg_matches: list[str] = []
         for phrase in sorted_phrases:
@@ -213,7 +196,6 @@ def extract_symptoms(
 
         if seg_matches:
             matched.extend(seg_matches)
-            # Check if leftover non-stopword tokens exist only for diagnostics
             leftover = [
                 tok
                 for tok in remaining.split()
@@ -228,8 +210,6 @@ def extract_symptoms(
 
 
 class SymptomVectorizer:
-    """Binary / weighted bag-of-symptoms vectorizer with IDF weighting."""
-
     def __init__(self, vocabulary: list[str] | None = None, idf: list[float] | None = None):
         self.vocabulary: list[str] = vocabulary or []
         self.token_to_index: dict[str, int] = {
@@ -238,7 +218,6 @@ class SymptomVectorizer:
         self.idf: np.ndarray = np.array(idf, dtype=np.float64) if idf is not None else np.array([])
 
     def fit(self, samples: list[list[str]]) -> "SymptomVectorizer":
-        """Learn sorted symptom vocabulary and smooth IDF weights from training samples."""
         vocab = sorted({normalize_text(sym) for sample in samples for sym in sample if normalize_text(sym)})
         self.vocabulary = vocab
         self.token_to_index = {tok: idx for idx, tok in enumerate(vocab)}
@@ -251,12 +230,11 @@ class SymptomVectorizer:
                 if tok in self.token_to_index:
                     df[self.token_to_index[tok]] += 1.0
 
-        # Smooth IDF downweights very common symptoms (e.g., fatigue) relative to specific ones.
+        # Smooth IDF downweights common symptoms relative to specific ones.
         self.idf = np.log((1.0 + n_docs) / (1.0 + df)) + 1.0
         return self
 
     def transform(self, samples: list[list[str]]) -> np.ndarray:
-        """Convert symptom token lists into an (N, V) TF-IDF feature matrix."""
         if not self.vocabulary:
             raise ValueError("SymptomVectorizer must be fitted before transform().")
 
@@ -273,7 +251,6 @@ class SymptomVectorizer:
         return matrix
 
     def to_dict(self) -> dict:
-        """Serialize vectorizer state to JSON-compatible dict."""
         return {
             "vocabulary": self.vocabulary,
             "idf": self.idf.tolist(),
@@ -281,7 +258,6 @@ class SymptomVectorizer:
 
     @classmethod
     def from_dict(cls, data: dict) -> "SymptomVectorizer":
-        """Restore vectorizer from serialized dict."""
         return cls(
             vocabulary=list(data["vocabulary"]),
             idf=list(data["idf"]),
