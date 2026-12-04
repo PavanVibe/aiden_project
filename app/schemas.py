@@ -14,6 +14,22 @@ class PredictRequest(BaseModel):
         default="",
         description="Free-text symptom description or list of symptom strings.",
     )
+    patient_name: Optional[str] = Field(
+        default=None,
+        max_length=120,
+        description="Optional patient name or display identifier.",
+    )
+    patient_age: Optional[int] = Field(
+        default=None,
+        ge=0,
+        le=120,
+        description="Optional patient age in years.",
+    )
+    patient_email: Optional[str] = Field(
+        default=None,
+        max_length=160,
+        description="Optional patient contact email.",
+    )
     duration: Optional[str] = Field(
         default=None,
         description="Optional symptom duration context (e.g., '1-3 days').",
@@ -40,8 +56,12 @@ class ConditionPrediction(BaseModel):
 class PredictResponse(BaseModel):
     """Structured prediction response returned to the client."""
 
+    id: int
     prediction_id: str
     created_at: str
+    patient_name: str
+    patient_age: Optional[int] = None
+    patient_email: str = ""
     raw_input: str
     matched_symptoms: list[str]
     unrecognized_inputs: list[str]
@@ -64,6 +84,9 @@ class SavedResultRecord(BaseModel):
     saved_id: str
     saved_at: str
     prediction_id: str
+    patient_name: str
+    patient_age: Optional[int] = None
+    patient_email: str = ""
     raw_input: str
     matched_symptoms: list[str]
     duration: Optional[str] = None

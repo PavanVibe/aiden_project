@@ -10,6 +10,8 @@ venv/
 # Runtime / user-saved data
 data/saved_results.json
 data/recent_predictions.json
+data/*.db
+data/*.db-journal
 
 # OS / Editor
 .DS_Store

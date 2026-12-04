@@ -42,6 +42,9 @@
     const submitBtn = document.getElementById("submit-btn");
     const durationSelect = document.getElementById("duration-select");
     const severitySelect = document.getElementById("severity-select");
+    const nameInput = document.getElementById("patient-name-input");
+    const ageInput = document.getElementById("patient-age-input");
+    const emailInput = document.getElementById("patient-email-input");
 
     if (!form || !input) return;
 
@@ -91,6 +94,9 @@
     if (clearBtn) {
       clearBtn.addEventListener("click", () => {
         input.value = "";
+        if (nameInput) nameInput.value = "";
+        if (ageInput) ageInput.value = "";
+        if (emailInput) emailInput.value = "";
         if (durationSelect) durationSelect.value = "";
         if (severitySelect) severitySelect.value = "";
         clearError();
@@ -116,11 +122,16 @@
       }
 
       try {
+        const rawAge = ageInput ? ageInput.value.trim() : "";
+        const parsedAge = rawAge !== "" ? Number(rawAge) : null;
         const response = await fetch("/api/predict", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             symptoms: rawSymptoms,
+            patient_name: nameInput ? nameInput.value.trim() || null : null,
+            patient_age: Number.isInteger(parsedAge) && parsedAge >= 0 && parsedAge <= 120 ? parsedAge : null,
+            patient_email: emailInput ? emailInput.value.trim() || null : null,
             duration: durationSelect ? durationSelect.value || null : null,
             severity: severitySelect ? severitySelect.value || null : null,
           }),
@@ -243,9 +254,45 @@
     });
   }
 
+  function initDatabaseTable() {
+    const table = document.getElementById("user-records-table");
+    const navTotal = document.getElementById("nav-total-count");
+    const dbTotal = document.getElementById("db-total-count");
+    if (!table) return;
+
+    table.addEventListener("click", async (event) => {
+      const btn = event.target.closest(".delete-record-btn");
+      if (!btn) return;
+      const recordId = btn.dataset.recordId;
+      if (!recordId) return;
+
+      btn.disabled = true;
+      try {
+        const response = await fetch("/api/records/" + encodeURIComponent(recordId), {
+          method: "DELETE",
+        });
+        if (!response.ok) throw new Error("Delete failed");
+
+        const row = btn.closest("tr");
+        if (row) row.remove();
+
+        const remaining = table.querySelectorAll("tbody tr").length;
+        if (navTotal) navTotal.textContent = String(remaining);
+        if (dbTotal) dbTotal.textContent = String(remaining);
+
+        if (remaining === 0) {
+          window.location.reload();
+        }
+      } catch (_err) {
+        btn.disabled = false;
+      }
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initSymptomForm();
     initResultsActions();
     initSavedList();
+    initDatabaseTable();
   });
 })();

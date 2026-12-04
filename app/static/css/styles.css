@@ -139,6 +139,10 @@ body {
   border-radius: 999px;
 }
 
+.badge-muted {
+  background: #475569;
+}
+
 /* Main */
 .main-content {
   flex: 1;
@@ -255,6 +259,10 @@ h2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
+}
+
+.form-row-3 {
+  grid-template-columns: 1.3fr 0.6fr 1.1fr;
 }
 
 .form-label {
@@ -685,6 +693,128 @@ h2 {
 .empty-state {
   text-align: center;
   padding: 2rem 1rem;
+}
+
+/* Database Table Page */
+.db-filter-bar {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 1.2rem;
+}
+
+.db-search-input {
+  flex: 1;
+  min-width: 220px;
+}
+
+.db-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.db-stats-strip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.9rem 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.table-responsive {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.db-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  background: var(--surface);
+}
+
+.db-table th,
+.db-table td {
+  text-align: left;
+  padding: 0.75rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.db-table thead th {
+  background: var(--surface-muted);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.db-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.db-table tbody tr:hover {
+  background: #f8fbfd;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.cell-primary {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cell-sub {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.cell-pills {
+  margin-top: 0.35rem;
+}
+
+.cell-note {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+  color: var(--primary-dark);
+}
+
+.status-badge {
+  display: inline-block;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+}
+
+.status-saved {
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid var(--success-border);
+}
+
+.status-logged {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.table-actions {
+  display: flex;
+  gap: 0.4rem;
 }
 
 /* Footer */

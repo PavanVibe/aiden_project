@@ -25,12 +25,23 @@ TEMPLATES_DIR = APP_DIR / "templates"
 STATIC_DIR = APP_DIR / "static"
 
 
+def _parse_optional_age(raw_age: str) -> Optional[int]:
+    cleaned = raw_age.strip()
+    if not cleaned:
+        return None
+    try:
+        age = int(cleaned)
+        return age if 0 <= age <= 120 else None
+    except ValueError:
+        return None
+
+
 def create_app(service: Optional[SymptomService] = None) -> FastAPI:
     """Create and configure the HealthTrack AI FastAPI application."""
     app = FastAPI(
         title="HealthTrack AI",
-        description="Patient-friendly symptom checker powered by a prototype Naive Bayes ML model.",
-        version="1.0.0",
+        description="Patient-friendly symptom checker powered by a prototype Naive Bayes ML model and SQLite storage.",
+        version="1.1.0",
     )
 
     symptom_service = service or SymptomService()
@@ -47,6 +58,7 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
         """Render the primary symptom input form page."""
         svc = _svc()
         symptoms_info = svc.get_available_symptoms()
+        stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="index.html",
@@ -56,9 +68,13 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                 "disclaimer": MEDICAL_DISCLAIMER,
                 "error_message": None,
                 "submitted_symptoms": "",
+                "submitted_name": "",
+                "submitted_age": "",
+                "submitted_email": "",
                 "selected_duration": "",
                 "selected_severity": "",
-                "saved_count": len(svc.list_saved_results()),
+                "saved_count": stats["saved_records"],
+                "total_records": stats["total_records"],
             },
         )
 
@@ -73,14 +89,15 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
         if record is None:
             return RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
 
-        saved_ids = {item.get("prediction_id") for item in svc.list_saved_results()}
+        stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="results.html",
             context={
                 "result": record,
-                "is_saved": record["prediction_id"] in saved_ids,
-                "saved_count": len(svc.list_saved_results()),
+                "is_saved": bool(record.get("is_saved")),
+                "saved_count": stats["saved_records"],
+                "total_records": stats["total_records"],
             },
         )
 
@@ -88,15 +105,22 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
     async def submit_results_form(
         request: Request,
         symptoms: str = Form(default=""),
+        patient_name: str = Form(default=""),
+        patient_age: str = Form(default=""),
+        patient_email: str = Form(default=""),
         duration: str = Form(default=""),
         severity: str = Form(default=""),
     ) -> HTMLResponse:
         """Progressive-enhancement HTML form handler for symptom submission."""
         svc = _svc()
         symptoms_info = svc.get_available_symptoms()
+        stats = svc.get_database_stats()
         try:
             record = svc.predict_conditions(
                 symptoms=symptoms,
+                patient_name=patient_name or None,
+                patient_age=_parse_optional_age(patient_age),
+                patient_email=patient_email or None,
                 duration=duration or None,
                 severity=severity or None,
             )
@@ -111,9 +135,13 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                     "disclaimer": MEDICAL_DISCLAIMER,
                     "error_message": EMPTY_SYMPTOM_ERROR,
                     "submitted_symptoms": symptoms,
+                    "submitted_name": patient_name,
+                    "submitted_age": patient_age,
+                    "submitted_email": patient_email,
                     "selected_duration": duration,
                     "selected_severity": severity,
-                    "saved_count": len(svc.list_saved_results()),
+                    "saved_count": stats["saved_records"],
+                    "total_records": stats["total_records"],
                 },
             )
         except PredictionUnavailableError:
@@ -127,20 +155,25 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
                     "disclaimer": MEDICAL_DISCLAIMER,
                     "error_message": PREDICTION_ERROR,
                     "submitted_symptoms": symptoms,
+                    "submitted_name": patient_name,
+                    "submitted_age": patient_age,
+                    "submitted_email": patient_email,
                     "selected_duration": duration,
                     "selected_severity": severity,
-                    "saved_count": len(svc.list_saved_results()),
+                    "saved_count": stats["saved_records"],
+                    "total_records": stats["total_records"],
                 },
             )
 
-        saved_ids = {item.get("prediction_id") for item in svc.list_saved_results()}
+        updated_stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="results.html",
             context={
                 "result": record,
-                "is_saved": record["prediction_id"] in saved_ids,
-                "saved_count": len(svc.list_saved_results()),
+                "is_saved": bool(record.get("is_saved")),
+                "saved_count": updated_stats["saved_records"],
+                "total_records": updated_stats["total_records"],
             },
         )
 
@@ -149,23 +182,51 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
         """Render the saved assessments history page."""
         svc = _svc()
         records = svc.list_saved_results()
+        stats = svc.get_database_stats()
         return templates.TemplateResponse(
             request=request,
             name="saved.html",
             context={
                 "saved_records": records,
-                "saved_count": len(records),
+                "saved_count": stats["saved_records"],
+                "total_records": stats["total_records"],
+                "disclaimer": MEDICAL_DISCLAIMER,
+            },
+        )
+
+    @app.get("/database", response_class=HTMLResponse)
+    async def database_page(
+        request: Request,
+        q: str = "",
+        saved_only: bool = False,
+    ) -> HTMLResponse:
+        """Render the relational database table view of all stored user data & symptoms."""
+        svc = _svc()
+        records = svc.list_all_records(search=q, saved_only=saved_only)
+        stats = svc.get_database_stats()
+        return templates.TemplateResponse(
+            request=request,
+            name="database.html",
+            context={
+                "records": records,
+                "search_query": q,
+                "saved_only": saved_only,
+                "saved_count": stats["saved_records"],
+                "total_records": stats["total_records"],
                 "disclaimer": MEDICAL_DISCLAIMER,
             },
         )
 
     @app.post("/api/predict", response_model=PredictResponse)
     async def api_predict(payload: PredictRequest) -> JSONResponse:
-        """Predict potential health conditions and confidence scores from symptom input."""
+        """Predict potential health conditions and store user submission in the database."""
         svc = _svc()
         try:
             record = svc.predict_conditions(
                 symptoms=payload.symptoms,
+                patient_name=payload.patient_name,
+                patient_age=payload.patient_age,
+                patient_email=payload.patient_email,
                 duration=payload.duration,
                 severity=payload.severity,
             )
@@ -200,6 +261,37 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
             "evaluation": svc.evaluation_report,
         }
 
+    @app.get("/api/records")
+    async def api_list_records(q: str = "", saved_only: bool = False) -> dict:
+        """Return all stored user data and symptom rows from the SQLite database table."""
+        svc = _svc()
+        records = svc.list_all_records(search=q, saved_only=saved_only)
+        return {
+            "items": records,
+            "count": len(records),
+            "stats": svc.get_database_stats(),
+        }
+
+    @app.delete("/api/records/{record_id}")
+    async def api_delete_record(record_id: int) -> dict:
+        """Permanently delete a record from the database table by integer ID."""
+        deleted = _svc().delete_database_record(record_id)
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Database record not found.",
+            )
+        return {"deleted": True, "id": record_id}
+
+    @app.get("/api/records/export.csv")
+    async def api_export_records_csv() -> PlainTextResponse:
+        """Download all stored user data and symptom records as CSV."""
+        csv_content = _svc().export_records_csv()
+        headers = {
+            "Content-Disposition": 'attachment; filename="healthtrack-user-symptoms-db.csv"'
+        }
+        return PlainTextResponse(content=csv_content, media_type="text/csv", headers=headers)
+
     @app.get("/api/saved")
     async def api_list_saved() -> dict:
         """Return all saved assessment results."""
@@ -208,7 +300,7 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
 
     @app.post("/api/saved", response_model=SavedResultRecord, status_code=status.HTTP_201_CREATED)
     async def api_save_result(payload: SaveResultRequest) -> dict:
-        """Save a prediction result for future reference or provider visits."""
+        """Save a prediction result in the database for future reference."""
         try:
             return _svc().save_result(
                 prediction_id=payload.prediction_id,
@@ -222,7 +314,7 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
 
     @app.delete("/api/saved/{saved_id}")
     async def api_delete_saved(saved_id: str) -> dict:
-        """Remove a saved assessment record."""
+        """Unmark a saved assessment record."""
         deleted = _svc().delete_saved_result(saved_id)
         if not deleted:
             raise HTTPException(
@@ -252,6 +344,7 @@ def create_app(service: Optional[SymptomService] = None) -> FastAPI:
         return {
             "status": "ok",
             "model_ready": svc.model is not None and svc.model.is_fitted,
+            "database": svc.get_database_stats(),
         }
 
     return app

@@ -1,4 +1,4 @@
-"""Integration tests for HealthTrack AI FastAPI routes and validation rules."""
+"""Integration tests for HealthTrack AI FastAPI routes, validation, and SQLite database."""
 
 from __future__ import annotations
 
@@ -13,12 +13,12 @@ from app.services import SymptomService
 
 
 class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
-    """End-to-end ASGI tests covering UI pages, validation, predictions, and saving."""
+    """End-to-end ASGI tests covering UI pages, validation, predictions, and DB storage."""
 
     async def asyncSetUp(self) -> None:
         self.tmp_dir = tempfile.TemporaryDirectory()
-        self.saved_file = Path(self.tmp_dir.name) / "saved_results.json"
-        self.service = SymptomService(saved_path=self.saved_file)
+        self.db_file = Path(self.tmp_dir.name) / "test_healthtrack.db"
+        self.service = SymptomService(db_path=self.db_file)
         self.app = create_app(service=self.service)
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.app),
@@ -34,6 +34,7 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn("Enter Your Symptoms", resp.text)
         self.assertIn('id="symptom-form"', resp.text)
+        self.assertIn('id="patient-name-input"', resp.text)
 
     async def test_empty_submission_returns_required_validation_error(self) -> None:
         for payload in [{"symptoms": ""}, {"symptoms": "   "}, {"symptoms": []}]:
@@ -41,15 +42,21 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(resp.status_code, 400)
             self.assertEqual(resp.json()["error"], "Please enter at least one symptom")
 
-        form_resp = await self.client.post("/results", data={"symptoms": "   "})
+        form_resp = await self.client.post(
+            "/results",
+            data={"symptoms": "   ", "patient_name": "Alex Morgan"},
+        )
         self.assertEqual(form_resp.status_code, 400)
         self.assertIn("Please enter at least one symptom", form_resp.text)
 
-    async def test_valid_symptoms_return_at_least_three_conditions_and_render_results_page(self) -> None:
+    async def test_valid_symptoms_return_at_least_three_conditions_and_store_in_db(self) -> None:
         api_resp = await self.client.post(
             "/api/predict",
             json={
                 "symptoms": "fever, dry cough, fatigue",
+                "patient_name": "Alex Morgan",
+                "patient_age": 34,
+                "patient_email": "alex@example.com",
                 "duration": "1-3 days",
                 "severity": "Moderate",
             },
@@ -57,11 +64,14 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api_resp.status_code, 200)
         data = api_resp.json()
         self.assertGreaterEqual(len(data["predictions"]), 3)
+        self.assertEqual(data["patient_name"], "Alex Morgan")
+        self.assertEqual(data["patient_age"], 34)
         self.assertIn("COVID-19", [p["condition"] for p in data["predictions"]])
 
         page_resp = await self.client.get(f"/results?id={data['prediction_id']}")
         self.assertEqual(page_resp.status_code, 200)
         self.assertIn("Potential Health Conditions", page_resp.text)
+        self.assertIn("Alex Morgan", page_resp.text)
         self.assertIn("Save Results", page_resp.text)
         for pred in data["predictions"][:3]:
             self.assertIn(pred["condition"], page_resp.text)
@@ -69,10 +79,15 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
     async def test_progressive_form_post_renders_results_page(self) -> None:
         resp = await self.client.post(
             "/results",
-            data={"symptoms": "throbbing headache, nausea, sensitivity to light"},
+            data={
+                "symptoms": "throbbing headache, nausea, sensitivity to light",
+                "patient_name": "Jordan Lee",
+                "patient_age": "29",
+            },
         )
         self.assertEqual(resp.status_code, 200)
         self.assertIn("Migraine", resp.text)
+        self.assertIn("Jordan Lee", resp.text)
         self.assertIn("Save Results", resp.text)
 
     async def test_unrecognized_symptoms_trigger_graceful_prediction_error(self) -> None:
@@ -96,7 +111,7 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
     async def test_unavailable_model_triggers_graceful_prediction_error(self) -> None:
         broken_service = SymptomService(
             model_path=Path(self.tmp_dir.name) / "missing_model.json",
-            saved_path=self.saved_file,
+            db_path=self.db_file,
         )
         broken_app = create_app(service=broken_service)
         async with httpx.AsyncClient(
@@ -110,7 +125,7 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
     async def test_save_list_export_and_delete_results_flow(self) -> None:
         pred_resp = await self.client.post(
             "/api/predict",
-            json={"symptoms": "burning urination, frequent urination"},
+            json={"symptoms": "burning urination, frequent urination", "patient_name": "Sam Patel"},
         )
         pred_id = pred_resp.json()["prediction_id"]
 
@@ -131,12 +146,58 @@ class TestHealthTrackApp(unittest.IsolatedAsyncioTestCase):
 
         export_resp = await self.client.get(f"/api/export/{pred_id}")
         self.assertEqual(export_resp.status_code, 200)
-        self.assertIn("HEALTHTRACK AI - PRE-VISIT SYMPTOM ASSESSMENT SUMMARY", export_resp.text)
+        self.assertIn("Sam Patel", export_resp.text)
 
         del_resp = await self.client.delete(f"/api/saved/{saved_id}")
         self.assertEqual(del_resp.status_code, 200)
         after_del = await self.client.get("/api/saved")
         self.assertEqual(after_del.json()["count"], 0)
+
+    async def test_database_table_records_search_csv_and_delete(self) -> None:
+        r1 = await self.client.post(
+            "/api/predict",
+            json={
+                "symptoms": "heartburn, acid regurgitation",
+                "patient_name": "Priya Nair",
+                "patient_age": 41,
+                "patient_email": "priya@example.com",
+            },
+        )
+        r2 = await self.client.post(
+            "/api/predict",
+            json={
+                "symptoms": "sneezing, itchy eyes, watery eyes",
+                "patient_name": "Chris Evans",
+            },
+        )
+        rec1_id = r1.json()["id"]
+        rec2_id = r2.json()["id"]
+        self.assertNotEqual(rec1_id, rec2_id)
+
+        all_resp = await self.client.get("/api/records")
+        self.assertEqual(all_resp.status_code, 200)
+        self.assertEqual(all_resp.json()["count"], 2)
+
+        filtered = await self.client.get("/api/records?q=Priya")
+        self.assertEqual(filtered.status_code, 200)
+        self.assertEqual(filtered.json()["count"], 1)
+        self.assertEqual(filtered.json()["items"][0]["patient_email"], "priya@example.com")
+
+        db_page = await self.client.get("/database")
+        self.assertEqual(db_page.status_code, 200)
+        self.assertIn('id="user-records-table"', db_page.text)
+        self.assertIn("Priya Nair", db_page.text)
+        self.assertIn("heartburn, acid regurgitation", db_page.text)
+
+        csv_resp = await self.client.get("/api/records/export.csv")
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn("patient_name,patient_age,patient_email,raw_symptoms", csv_resp.text)
+        self.assertIn("Priya Nair", csv_resp.text)
+
+        del_rec = await self.client.delete(f"/api/records/{rec1_id}")
+        self.assertEqual(del_rec.status_code, 200)
+        after = await self.client.get("/api/records")
+        self.assertEqual(after.json()["count"], 1)
 
 
 if __name__ == "__main__":

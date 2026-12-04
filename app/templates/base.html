@@ -22,6 +22,10 @@
           Saved Results
           <span class="badge-count" id="nav-saved-count">{{ saved_count | default(0) }}</span>
         </a>
+        <a href="/database" class="nav-link {% if request.url.path == '/database' %}active{% endif %}">
+          Database Table
+          <span class="badge-count badge-muted" id="nav-total-count">{{ total_records | default(0) }}</span>
+        </a>
       </nav>
     </div>
   </header>

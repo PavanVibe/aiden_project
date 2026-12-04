@@ -24,6 +24,16 @@
   </div>
 
   <div class="patient-context">
+    {% if result.patient_name and result.patient_name != 'Anonymous' or result.patient_age is not none or result.patient_email %}
+    <div class="context-item">
+      <span class="context-label">Patient Information</span>
+      <span class="context-value">
+        <strong>{{ result.patient_name }}</strong>
+        {% if result.patient_age is not none %} &middot; Age {{ result.patient_age }}{% endif %}
+        {% if result.patient_email %} &middot; {{ result.patient_email }}{% endif %}
+      </span>
+    </div>
+    {% endif %}
     <div class="context-item">
       <span class="context-label">Entered Symptoms</span>
       <span class="context-value">{{ result.raw_input }}</span>

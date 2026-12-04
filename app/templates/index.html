@@ -61,6 +61,48 @@
       </div>
     </div>
 
+    <div class="form-row form-row-3">
+      <div class="form-group">
+        <label for="patient-name-input" class="form-label">Your Name (Optional)</label>
+        <input
+          type="text"
+          id="patient-name-input"
+          name="patient_name"
+          class="form-control"
+          placeholder="e.g., Alex Morgan"
+          value="{{ submitted_name }}"
+          maxlength="120"
+        />
+      </div>
+
+      <div class="form-group">
+        <label for="patient-age-input" class="form-label">Age (Optional)</label>
+        <input
+          type="number"
+          id="patient-age-input"
+          name="patient_age"
+          class="form-control"
+          placeholder="e.g., 32"
+          min="0"
+          max="120"
+          value="{{ submitted_age }}"
+        />
+      </div>
+
+      <div class="form-group">
+        <label for="patient-email-input" class="form-label">Email (Optional)</label>
+        <input
+          type="email"
+          id="patient-email-input"
+          name="patient_email"
+          class="form-control"
+          placeholder="e.g., alex@example.com"
+          value="{{ submitted_email }}"
+          maxlength="160"
+        />
+      </div>
+    </div>
+
     <div class="form-row">
       <div class="form-group">
         <label for="duration-select" class="form-label">How long have you had these symptoms? (Optional)</label>

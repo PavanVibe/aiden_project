@@ -1,7 +1,9 @@
-"""Application service layer for prediction orchestration, validation, and saved assessments."""
+"""Application service layer for prediction orchestration, validation, and database storage."""
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
 import uuid
@@ -9,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional, Union
 
+from app.database import DEFAULT_DB_PATH, SymptomDatabase
 from ml.model import PredictionUnavailableError, SymptomNaiveBayesClassifier
 from ml.train import DEFAULT_DATASET_PATH, DEFAULT_EVAL_PATH, DEFAULT_MODEL_PATH
 
@@ -51,27 +54,22 @@ class EmptySymptomError(ValueError):
 
 
 class SymptomService:
-    """Coordinates ML inference, condition enrichment, and saved result persistence."""
+    """Coordinates ML inference, condition enrichment, and SQLite database persistence."""
 
     def __init__(
         self,
         model_path: Path = DEFAULT_MODEL_PATH,
         dataset_path: Path = DEFAULT_DATASET_PATH,
         eval_path: Path = DEFAULT_EVAL_PATH,
-        saved_path: Optional[Path] = None,
+        db_path: Optional[Path] = None,
     ):
         self.model_path = Path(model_path)
         self.dataset_path = Path(dataset_path)
         self.eval_path = Path(eval_path)
-        self.saved_path = (
-            Path(saved_path)
-            if saved_path is not None
-            else self.dataset_path.parent / "saved_results.json"
-        )
+        self.db = SymptomDatabase(db_path or DEFAULT_DB_PATH)
         self.model: Optional[SymptomNaiveBayesClassifier] = None
         self.condition_metadata: dict[str, dict[str, Any]] = {}
         self.evaluation_report: dict[str, Any] = {}
-        self.recent_predictions: dict[str, dict[str, Any]] = {}
         self._load_resources()
 
     def _load_resources(self) -> None:
@@ -132,12 +130,15 @@ class SymptomService:
     def predict_conditions(
         self,
         symptoms: Union[str, list[str], None],
+        patient_name: Optional[str] = None,
+        patient_age: Optional[int] = None,
+        patient_email: Optional[str] = None,
         duration: Optional[str] = None,
         severity: Optional[str] = None,
         top_k: int = 5,
     ) -> dict[str, Any]:
         """
-        Validate symptom input, run ML prediction, enrich results, and cache by prediction_id.
+        Validate symptom input, run ML prediction, enrich results, and store in SQLite DB.
         """
         model_input, raw_display = self.normalize_raw_symptoms(symptoms)
 
@@ -173,9 +174,23 @@ class SymptomService:
             )
 
         prediction_id = uuid.uuid4().hex[:12]
+        clean_name = (
+            patient_name.strip()
+            if isinstance(patient_name, str) and patient_name.strip()
+            else "Anonymous"
+        )
+        clean_email = (
+            patient_email.strip()
+            if isinstance(patient_email, str) and patient_email.strip()
+            else ""
+        )
+
         record = {
             "prediction_id": prediction_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
+            "patient_name": clean_name,
+            "patient_age": patient_age,
+            "patient_email": clean_email,
             "raw_input": raw_display,
             "matched_symptoms": raw_result["matched_symptoms"],
             "unrecognized_inputs": raw_result["unrecognized_inputs"],
@@ -184,83 +199,101 @@ class SymptomService:
             "predictions": enriched_predictions,
             "disclaimer": MEDICAL_DISCLAIMER,
         }
-        self.recent_predictions[prediction_id] = record
-        return record
+        stored = self.db.insert_record(record)
+        stored["unrecognized_inputs"] = raw_result["unrecognized_inputs"]
+        stored["disclaimer"] = MEDICAL_DISCLAIMER
+        return stored
 
     def get_prediction(self, prediction_id: str) -> Optional[dict[str, Any]]:
-        """Retrieve a recent prediction by ID, falling back to saved records."""
-        if prediction_id in self.recent_predictions:
-            return self.recent_predictions[prediction_id]
-
-        for saved in self.list_saved_results():
-            if saved.get("prediction_id") == prediction_id:
-                return {
-                    **saved,
-                    "created_at": saved.get("saved_at", ""),
-                    "unrecognized_inputs": [],
-                    "disclaimer": MEDICAL_DISCLAIMER,
-                }
-        return None
-
-    def _read_saved_file(self) -> list[dict[str, Any]]:
-        if not self.saved_path.exists():
-            return []
-        try:
-            data = json.loads(self.saved_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
-        except Exception as exc:
-            logger.exception("Failed reading saved results file: %s", exc)
-            return []
-
-    def _write_saved_file(self, records: list[dict[str, Any]]) -> None:
-        self.saved_path.parent.mkdir(parents=True, exist_ok=True)
-        self.saved_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+        """Retrieve a stored prediction assessment from the database."""
+        record = self.db.get_by_prediction_id(prediction_id)
+        if record is None:
+            return None
+        record["unrecognized_inputs"] = []
+        record["disclaimer"] = MEDICAL_DISCLAIMER
+        return record
 
     def save_result(self, prediction_id: str, patient_note: str = "") -> dict[str, Any]:
-        """Persist a prediction result to saved assessments storage."""
-        prediction = self.get_prediction(prediction_id)
-        if prediction is None:
+        """Mark an assessment record as saved in the database with optional notes."""
+        saved_at = datetime.now(timezone.utc).isoformat()
+        updated = self.db.mark_saved(
+            prediction_id=prediction_id,
+            saved_at=saved_at,
+            patient_note=patient_note,
+        )
+        if updated is None:
             raise KeyError("Prediction session not found.")
 
-        saved_records = self._read_saved_file()
-        # Prevent duplicate save for same prediction_id unless updating note
-        existing = next(
-            (r for r in saved_records if r.get("prediction_id") == prediction_id),
-            None,
-        )
-        if existing is not None:
-            if patient_note.strip():
-                existing["patient_note"] = patient_note.strip()
-                self._write_saved_file(saved_records)
-            return existing
-
-        saved_record = {
-            "saved_id": uuid.uuid4().hex[:10],
-            "saved_at": datetime.now(timezone.utc).isoformat(),
-            "prediction_id": prediction_id,
-            "raw_input": prediction["raw_input"],
-            "matched_symptoms": prediction["matched_symptoms"],
-            "duration": prediction.get("duration"),
-            "severity": prediction.get("severity"),
-            "patient_note": patient_note.strip(),
-            "predictions": prediction["predictions"],
+        return {
+            **updated,
+            "saved_id": updated["prediction_id"],
+            "saved_at": updated["saved_at"] or saved_at,
         }
-        saved_records.insert(0, saved_record)
-        self._write_saved_file(saved_records)
-        return saved_record
 
     def list_saved_results(self) -> list[dict[str, Any]]:
-        """Return all persisted symptom assessment records (newest first)."""
-        return self._read_saved_file()
+        """Return all saved assessment records from the database (newest first)."""
+        rows = self.db.list_all(saved_only=True)
+        return [{**row, "saved_id": row["prediction_id"]} for row in rows]
 
     def delete_saved_result(self, saved_id: str) -> bool:
-        """Delete a persisted assessment by saved_id."""
-        records = self._read_saved_file()
-        filtered = [r for r in records if r.get("saved_id") != saved_id]
-        if len(filtered) == len(records):
-            return False
-        self._write_saved_file(filtered)
-        return True
+        """Unmark a saved assessment record (while retaining history or removing if needed)."""
+        return self.db.unsave_record(saved_id)
+
+    def list_all_records(self, search: str = "", saved_only: bool = False) -> list[dict[str, Any]]:
+        """List all user data and symptom records stored in the database table."""
+        return self.db.list_all(search=search, saved_only=saved_only)
+
+    def delete_database_record(self, record_id: int) -> bool:
+        """Permanently delete a record row from the SQLite database table."""
+        return self.db.delete_record(record_id)
+
+    def get_database_stats(self) -> dict[str, int]:
+        """Return total and saved row counts from the database table."""
+        return self.db.get_stats()
+
+    def export_records_csv(self) -> str:
+        """Export all database rows to CSV format."""
+        records = self.db.list_all()
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(
+            [
+                "id",
+                "prediction_id",
+                "created_at",
+                "patient_name",
+                "patient_age",
+                "patient_email",
+                "raw_symptoms",
+                "matched_symptoms",
+                "duration",
+                "severity",
+                "top_condition",
+                "top_confidence_percent",
+                "is_saved",
+                "patient_note",
+            ]
+        )
+        for rec in records:
+            writer.writerow(
+                [
+                    rec["id"],
+                    rec["prediction_id"],
+                    rec["created_at"],
+                    rec["patient_name"],
+                    rec["patient_age"] if rec["patient_age"] is not None else "",
+                    rec["patient_email"],
+                    rec["raw_symptoms"],
+                    "; ".join(rec["matched_symptoms"]),
+                    rec["duration"] or "",
+                    rec["severity"] or "",
+                    rec["top_condition"],
+                    rec["top_confidence"],
+                    "Yes" if rec["is_saved"] else "No",
+                    rec["patient_note"],
+                ]
+            )
+        return output.getvalue()
 
     def format_text_report(self, prediction_id: str) -> Optional[str]:
         """Generate a clean plain-text pre-visit summary for a healthcare appointment."""
@@ -273,14 +306,25 @@ class SymptomService:
             "HEALTHTRACK AI - PRE-VISIT SYMPTOM ASSESSMENT SUMMARY",
             "============================================================",
             f"Assessment ID : {record['prediction_id']}",
-            f"Generated At  : {record.get('created_at', '')}",
-            f"Reported Input: {record['raw_input']}",
-            f"Matched Terms : {', '.join(record['matched_symptoms'])}",
+            f"Patient       : {record.get('patient_name', 'Anonymous')}",
         ]
+        if record.get("patient_age") is not None:
+            lines.append(f"Age           : {record['patient_age']}")
+        if record.get("patient_email"):
+            lines.append(f"Email         : {record['patient_email']}")
+        lines.extend(
+            [
+                f"Generated At  : {record.get('created_at', '')}",
+                f"Reported Input: {record['raw_input']}",
+                f"Matched Terms : {', '.join(record['matched_symptoms'])}",
+            ]
+        )
         if record.get("duration"):
             lines.append(f"Duration      : {record['duration']}")
         if record.get("severity"):
             lines.append(f"Severity      : {record['severity']}")
+        if record.get("patient_note"):
+            lines.append(f"Patient Note  : {record['patient_note']}")
 
         lines.extend(["", "POTENTIAL CONDITIONS (ML MODEL ESTIMATES)", "------------------------------------------------------------"])
         for rank, pred in enumerate(record["predictions"], start=1):

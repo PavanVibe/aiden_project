@@ -17,9 +17,11 @@
   - Pure-NumPy **Multinomial Naive Bayes** classifier with smooth Inverse Document Frequency (IDF) symptom weighting, Laplace smoothing (`alpha = 1.0`), and temperature-scaled probability calibration (`temperature = 2.6`).
   - Trained on a mock dataset ([`data/symptoms_dataset.json`](data/symptoms_dataset.json)) covering **14 common primary-care conditions** and **168 labeled symptom samples** across a **65-symptom vocabulary**.
   - Synonym normalization ([`ml/preprocessing.py`](ml/preprocessing.py)) maps everyday patient wording (e.g., `"stuffy nose"`, `"tired"`, `"hurts to pee"`) to canonical symptom terms.
-- **Results Display & Save Workflow (`/results`, `/saved`):**
+- **Results Display, Save Workflow & Database Table (`/results`, `/saved`, `/database`):**
   - Displays the **top 5 potential conditions** (always at least 3) with confidence scores, progress bars, matched symptoms, and pre-visit care guidance.
-  - **Save Results** to persistent assessment history ([`data/saved_results.json`](data/saved_results.json)) with optional personal notes for a doctor's visit.
+  - Persists all user data, symptoms, and predictions in a **SQLite database table** (`user_symptom_records` in `data/healthtrack.db` via [`app/database.py`](app/database.py)).
+  - **Database Table UI (`/database`):** Searchable table displaying every stored submission with patient details, symptoms, predictions, saved status, row deletion, and CSV export (`/api/records/export.csv`).
+  - **Save Results** marks an assessment as saved in the database with optional personal notes for a doctor's visit.
   - **Download Report (`.txt`)** or **Print Summary** for sharing at an appointment.
 - **Graceful Error Handling:**
   - If the user submits empty input, the app displays `Please enter at least one symptom`.
@@ -32,14 +34,16 @@
 ```text
 aiden_project/
 ├── app/
+│   ├── database.py          # SQLite database schema & repository (user_symptom_records)
 │   ├── main.py              # FastAPI app factory and HTML/JSON routes
 │   ├── schemas.py           # Pydantic request/response schemas
-│   ├── services.py          # Prediction service, validation, save/export logic
+│   ├── services.py          # Prediction service, validation, DB & export logic
 │   ├── static/
 │   │   ├── css/styles.css   # Accessible clinical-modern stylesheet
 │   │   └── js/app.js        # Form validation, chip sync, save/delete actions
 │   └── templates/
 │       ├── base.html        # Shared layout and disclaimer footer
+│       ├── database.html    # Searchable SQLite records table view
 │       ├── index.html       # Symptom input form page
 │       ├── results.html     # Ranked conditions & save/export page
 │       └── saved.html       # Saved assessments history page

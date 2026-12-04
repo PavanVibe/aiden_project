@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+
+{% block title %}HealthTrack AI — User &amp; Symptom Database Table{% endblock %}
+
+{% block content %}
+<div class="page-actions-top">
+  <a href="/" class="back-link">&larr; Back to Symptom Checker</a>
+  <span class="assessment-id">SQLite Table: <code>user_symptom_records</code></span>
+</div>
+
+<section class="card">
+  <div class="summary-header">
+    <div>
+      <div class="hero-badge">SQLite Database Table</div>
+      <h1>User Data &amp; Symptom Records</h1>
+      <p class="muted">
+        All patient submissions, extracted symptoms, context, and top predictions stored in <code>user_symptom_records</code>.
+      </p>
+    </div>
+    <div class="summary-cta-group">
+      <a href="/api/records/export.csv" class="btn btn-secondary">Export CSV</a>
+      <a href="/" class="btn btn-primary">+ New Assessment</a>
+    </div>
+  </div>
+
+  <form class="db-filter-bar" method="GET" action="/database">
+    <input
+      type="search"
+      name="q"
+      class="form-control db-search-input"
+      placeholder="Search by patient name, email, symptom, condition, or note..."
+      value="{{ search_query }}"
+      aria-label="Search database records"
+    />
+    <label class="db-checkbox-label">
+      <input type="checkbox" name="saved_only" value="true" {% if saved_only %}checked{% endif %} />
+      Saved only
+    </label>
+    <button type="submit" class="btn btn-secondary">Filter</button>
+    {% if search_query or saved_only %}
+    <a href="/database" class="btn btn-secondary">Reset</a>
+    {% endif %}
+  </form>
+
+  <div class="db-stats-strip">
+    <span>Showing <strong>{{ records | length }}</strong> record(s)</span>
+    <span>Total stored: <strong id="db-total-count">{{ total_records }}</strong> &middot; Saved: <strong>{{ saved_count }}</strong></span>
+  </div>
+
+  {% if not records %}
+  <div class="empty-state">
+    <p>No user symptom records found in the database table.</p>
+    <a href="/" class="btn btn-primary">Submit First Symptom Check</a>
+  </div>
+  {% else %}
+  <div class="table-responsive">
+    <table class="db-table" id="user-records-table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Timestamp (UTC)</th>
+          <th>Patient / User</th>
+          <th>Reported Symptoms</th>
+          <th>Context</th>
+          <th>Top Prediction</th>
+          <th>Saved</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in records %}
+        <tr data-record-id="{{ row.id }}">
+          <td><code>#{{ row.id }}</code></td>
+          <td class="nowrap">{{ row.created_at[:19].replace('T', ' ') }}</td>
+          <td>
+            <div class="cell-primary">{{ row.patient_name }}</div>
+            {% if row.patient_age is not none %}
+            <div class="cell-sub">Age: {{ row.patient_age }}</div>
+            {% endif %}
+            {% if row.patient_email %}
+            <div class="cell-sub">{{ row.patient_email }}</div>
+            {% endif %}
+          </td>
+          <td>
+            <div class="cell-primary">{{ row.raw_symptoms }}</div>
+            <div class="pill-list cell-pills">
+              {% for sym in row.matched_symptoms %}
+              <span class="pill pill-teal">{{ sym }}</span>
+              {% endfor %}
+            </div>
+            {% if row.patient_note %}
+            <div class="cell-note">Note: {{ row.patient_note }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {% if row.duration %}<div class="cell-sub">{{ row.duration }}</div>{% endif %}
+            {% if row.severity %}<div class="cell-sub">Severity: {{ row.severity }}</div>{% endif %}
+            {% if not row.duration and not row.severity %}<span class="muted">—</span>{% endif %}
+          </td>
+          <td>
+            <div class="cell-primary">{{ row.top_condition }}</div>
+            <div class="cell-sub"><strong>{{ "%.1f"|format(row.top_confidence) }}%</strong> confidence</div>
+          </td>
+          <td>
+            {% if row.is_saved %}
+            <span class="status-badge status-saved">Saved</span>
+            {% else %}
+            <span class="status-badge status-logged">Logged</span>
+            {% endif %}
+          </td>
+          <td class="nowrap">
+            <div class="table-actions">
+              <a href="/results?id={{ row.prediction_id }}" class="btn btn-secondary btn-sm">View</a>
+              <button
+                type="button"
+                class="btn btn-danger btn-sm delete-record-btn"
+                data-record-id="{{ row.id }}"
+              >
+                Delete
+              </button>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
